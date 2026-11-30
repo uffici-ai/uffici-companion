@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,15 +44,18 @@ func (e *hostError) RetryAfterDelay() time.Duration { return e.after }
 
 // fakeHost is a TransferHost serving one file from memory.
 type fakeHost struct {
-	mu        sync.Mutex
-	file      []byte
-	name      string
-	ctype     string
-	grantCRC  string
-	grantErr  error
-	asks      []contracts.TransferAsk
-	opens     []int64
-	open      func(call int, from int64, ifRange string) (contracts.DownloadMeta, io.ReadCloser, error)
+	mu       sync.Mutex
+	file     []byte
+	name     string
+	ctype    string
+	grantCRC string
+	grantErr error
+	asks     []contracts.TransferAsk
+	opens    []int64
+	open     func(call int, from int64, ifRange string) (contracts.DownloadMeta, io.ReadCloser, error)
+	// openCtx, when set, is open with the transfer's context — a body bound to the
+	// request the way a real HTTP body is (#3243).
+	openCtx   func(ctx context.Context, call int) (contracts.DownloadMeta, io.ReadCloser, error)
 	uploadErr error
 	uploaded  []byte
 	spec      contracts.UploadSpec
@@ -105,11 +109,14 @@ func (h *fakeHost) UploadFile(_ context.Context, _ contracts.TransferGrant, src 
 	return h.uploadErr
 }
 
-func (h *fakeHost) OpenDownload(_ context.Context, _ contracts.TransferGrant, from int64, ifRange string) (contracts.DownloadMeta, io.ReadCloser, error) {
+func (h *fakeHost) OpenDownload(ctx context.Context, _ contracts.TransferGrant, from int64, ifRange string) (contracts.DownloadMeta, io.ReadCloser, error) {
 	h.mu.Lock()
 	h.opens = append(h.opens, from)
 	call := len(h.opens)
 	h.mu.Unlock()
+	if h.openCtx != nil {
+		return h.openCtx(ctx, call)
+	}
 	if h.open != nil {
 		return h.open(call, from, ifRange)
 	}
@@ -719,23 +726,34 @@ func TestPrefetchIsThePluginsChoice(t *testing.T) {
 
 func TestAnEndedRequestTakesItsTransfersWithIt(t *testing.T) {
 	host := newFakeHost([]byte("0123456789"))
-	started := make(chan struct{})
-	host.open = func(int, int64, string) (contracts.DownloadMeta, io.ReadCloser, error) {
-		return contracts.DownloadMeta{Status: 200}, io.NopCloser(&blockingReader{started: started}), nil
+	// 🔴 Each iteration owns its signal, and the body is bound to the transfer's
+	// context like a real HTTP body (#3243): it ends when the request ends, never on
+	// a timer. The old fixture ended every body after 10 ms, so a cancel later than
+	// that made the engine reopen it, and the second body closed a channel the first
+	// had already closed.
+	var current atomic.Pointer[startSignal]
+	host.openCtx = func(ctx context.Context, _ int) (contracts.DownloadMeta, io.ReadCloser, error) {
+		return contracts.DownloadMeta{Status: 200}, &requestBoundBody{ctx: ctx, started: current.Load()}, nil
 	}
 	engine, ws := newEngine(t, host)
 	for _, end := range []func(){
 		func() { engine.Observer().Cancelled(testRequest, contracts.CancelStop) },
 		func() { engine.Observer().Closed(testRequest, contracts.OutcomeAnswered, "") },
 	} {
-		ctx := context.Background()
+		signal := &startSignal{ch: make(chan struct{})}
+		current.Store(signal)
 		done := make(chan error, 1)
-		started = make(chan struct{})
 		go func() {
-			_, err := engine.Download(ctx, testRequest, DownloadTarget{AttachmentID: "1.0"})
+			_, err := engine.Download(context.Background(), testRequest, DownloadTarget{AttachmentID: "1.0"})
 			done <- err
 		}()
-		<-started
+		<-signal.ch
+		// The transfer lives as long as its request, however long that is.
+		select {
+		case err := <-done:
+			t.Fatalf("the transfer ended before its request: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
 		if engine.Active() != 1 || partials(t, ws) != 1 {
 			t.Fatalf("%d active, %d partials", engine.Active(), partials(t, ws))
 		}
@@ -755,23 +773,31 @@ func TestAnEndedRequestTakesItsTransfersWithIt(t *testing.T) {
 	}
 }
 
-// blockingReader writes a little, then waits for the transfer's context to end —
-// which, for an io.Copy, means the body is closed under it.
-type blockingReader struct {
-	started chan struct{}
-	sent    bool
-	once    sync.Once
+// startSignal is closed once, by whichever body of one iteration reads first.
+type startSignal struct {
+	ch   chan struct{}
+	once sync.Once
 }
 
-func (r *blockingReader) Read(p []byte) (int, error) {
-	if !r.sent {
-		r.sent = true
+// requestBoundBody writes a little, then blocks until the transfer's context ends —
+// what a real HTTP body does when its request is cancelled under an io.Copy.
+type requestBoundBody struct {
+	ctx     context.Context
+	started *startSignal
+	sent    bool
+}
+
+func (b *requestBoundBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
 		return copy(p, "01"), nil
 	}
-	r.once.Do(func() { close(r.started) })
-	time.Sleep(10 * time.Millisecond)
-	return 0, io.ErrUnexpectedEOF
+	b.started.once.Do(func() { close(b.started.ch) })
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
 }
+
+func (b *requestBoundBody) Close() error { return nil }
 
 func TestClassOf(t *testing.T) {
 	cases := map[string]error{
