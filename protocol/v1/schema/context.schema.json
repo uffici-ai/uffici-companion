@@ -90,6 +90,7 @@
 							"forget_refused",
 							"archived",
 							"attachment_unknown",
+							"attachment_unsupported",
 							"transfer_denied",
 							"needs_approval",
 							"ask_unavailable",
