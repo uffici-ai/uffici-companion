@@ -61,7 +61,7 @@
   },
   {
     "name": "github-token",
-    "regex": "\\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})",
+    "regex": "\\b(?:gh[pousr]_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{22,})",
     "replacement": "[redacted:api-key]",
     "caseInsensitive": false
   },
