@@ -60,6 +60,23 @@ type Manifest struct {
 	Restart         string            `json:"restart"`
 	RestartCommand  []string          `json:"restartCommand,omitempty"`
 	RestartService  *RestartService   `json:"restartService,omitempty"`
+
+	// Version 2 (#3254): a plugin that is its own process. Documented in the
+	// schema's second branch.
+	Requires          []Requirement `json:"requires,omitempty"`
+	Preflight         *PluginStep   `json:"preflight,omitempty"`
+	Install           []PluginStep  `json:"install,omitempty"`
+	SignIn            *PluginStep   `json:"signIn,omitempty"`
+	SignInNotice      string        `json:"signInNotice,omitempty"`
+	SignInCommandHint []string      `json:"signInCommandHint,omitempty"`
+	RefuseHomeUnder   *HomeRefusals `json:"refuseHomeUnder,omitempty"`
+	Doctor            *PluginStep   `json:"doctor,omitempty"`
+	Run               *RunSpec      `json:"run,omitempty"`
+	Notice            string        `json:"notice,omitempty"`
+	InstanceHome      string        `json:"instanceHome,omitempty"`
+	ConfinesCommands  bool          `json:"confinesCommands,omitempty"`
+	Settings          []Setting     `json:"settings,omitempty"`
+	DenyRoots         []string      `json:"denyRoots,omitempty"`
 }
 
 // RestartService names the harness's own service definition, per manager.
@@ -90,7 +107,9 @@ func compiled() (*jsonschema.Schema, error) {
 	return schemaDoc, schemaErr
 }
 
-// ParseManifest validates raw against the schema and returns it.
+// ParseManifest validates raw against the schema and returns it: version 1, a
+// plugin inside its harness, or version 2, a plugin that is its own process
+// (#3254), which validateV2 holds to what the schema cannot state.
 //
 // 🔴 A field the schema does not know is a refusal (`additionalProperties:
 // false`), never an ignored key: an unknown field is an install step this
@@ -115,6 +134,12 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	var manifest Manifest
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return Manifest{}, fmt.Errorf("reading %s: %w", ManifestFile, err)
+	}
+	if manifest.ManifestVersion == 2 {
+		if err := validateV2(manifest); err != nil {
+			return Manifest{}, err
+		}
+		return manifest, nil
 	}
 	// 🔴 The plugin directory is REPLACED on install, so it must be the plugin's
 	// own and nothing broader: at least two segments, the last one the plugin's

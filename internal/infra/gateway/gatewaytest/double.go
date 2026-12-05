@@ -173,6 +173,12 @@ type Double struct {
 	facts       map[string][]*doubleFact
 	// files is the file side (#2673): grants, the tus uploads, the downloads.
 	files *transferState
+	// The platform facts (#3420): the organization the ticket answers name, the
+	// feature list, the reconcile tickets and the conversations' statuses.
+	organizationID   string
+	platformFeatures []string
+	reconcileTickets map[string]bool
+	statuses         map[string]string
 }
 
 type ringed struct {
@@ -205,6 +211,8 @@ func New() *Double {
 		reads:            map[string]int{},
 		logsShipping:     LogsShipping{Enabled: true, HarnessLevel: "warn"},
 		logsTickets:      map[string]bool{},
+		reconcileTickets: map[string]bool{},
+		statuses:         map[string]string{},
 	}
 	d.Server = httptest.NewTLSServer(http.HandlerFunc(d.serve))
 	return d
@@ -318,6 +326,10 @@ func (d *Double) serve(w http.ResponseWriter, r *http.Request) {
 		d.mint(w, r, "connect")
 	case r.Method == http.MethodPost && path == "/v1/tickets/conversation":
 		d.mint(w, r, "conversation")
+	case r.Method == http.MethodPost && path == "/v1/tickets/reconcile":
+		d.mintReconcile(w, r)
+	case r.Method == http.MethodPost && path == "/v1/reconcile/conversations/status":
+		d.reconcileStatus(w, r)
 	case r.Method == http.MethodPost && path == "/v1/tickets/logs":
 		d.mintLogs(w, r)
 	case r.Method == http.MethodPost && path == "/v1/logs":
@@ -384,13 +396,16 @@ func (d *Double) mint(w http.ResponseWriter, r *http.Request, route string) {
 		_ = json.Unmarshal(raw, &body)
 		d.connectFacts = append(d.connectFacts, body)
 		d.connectTicket[token] = true
-		answer = protocol.TicketResponse{Ticket: token, ExpiresAt: time.Now().Add(30 * time.Second).UTC()}
+		answer = protocol.ConnectTicketResponse{
+			Ticket: token, ExpiresAt: time.Now().Add(30 * time.Second).UTC(), OrganizationID: d.organizationID,
+		}
 	} else {
 		var body protocol.ConversationTicketRequest
 		_ = json.Unmarshal(raw, &body)
 		d.convTickets[token] = body.ConversationID
 		answer = protocol.ConversationTicketResponse{
 			Ticket: token, ExpiresAt: time.Now().Add(d.ConversationTTL).UTC(), ConversationID: body.ConversationID,
+			OrganizationID: d.organizationID, PlatformFeatures: d.platformFeatures,
 		}
 	}
 	d.mu.Unlock()
@@ -434,12 +449,14 @@ func (d *Double) upgrade(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.sessions = append(d.sessions, s)
 	sequence := len(d.sessions)
+	features := d.platformFeatures
 	d.mu.Unlock()
 	_ = conn.Write(ctx, websocket.MessageText, mustJSON(protocol.Hello{
 		Envelope:         protocol.Envelope{Type: protocol.FrameHello, V: 1},
 		ConnectionID:     fmt.Sprintf("7c5e3a1b-9d8f-4b6a-8c2e-%012d", sequence),
 		HeartbeatSeconds: d.HeartbeatSeconds,
 		Limits:           protocol.HelloLimits{PostsPerMinute: 120, MaxPostBytes: 409600},
+		PlatformFeatures: features,
 	}))
 	go d.heartbeat(ctx, s)
 	d.readAcks(ctx, s)

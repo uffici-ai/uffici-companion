@@ -60,6 +60,13 @@ var defaultInstructions = map[wire.CallErrorClass]string{
 // they carry transcript content and memory rows. The one line per call names
 // the op, the callId, byte counts and the class.
 func (s *Surface) startCall(callCtx context.Context, connID string, sink *frameSink, call *wire.Call, requestBytes int, slots chan struct{}) {
+	if call.Op == wire.OpStatusReport {
+		// 🔴 Inline, in frame order (#3255): a report must never be applied after a
+		// `ready` frame or a later report that followed it on the wire.
+		payload, err := s.serveStatusReport(callCtx, connID, call.Payload)
+		s.answerCall(callCtx, connID, sink, call, requestBytes, 0, payload, err)
+		return
+	}
 	handler, served := s.calls[call.Op]
 	if !served {
 		// An answer, never a close: the connection and every other call on it stay up.

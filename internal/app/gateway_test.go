@@ -15,6 +15,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 	"github.com/uffici-ai/uffici-companion/internal/registry"
 	"github.com/uffici-ai/uffici-companion/internal/surface"
+	wirepkg "github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
 // ── The agent key ───────────────────────────────────────────────────────────
@@ -580,4 +581,60 @@ func TestCallHandlersRefuseTwoHandlersForOneOp(t *testing.T) {
 	}()
 	noop := func(context.Context, json.RawMessage) (json.RawMessage, error) { return nil, nil }
 	callHandlers(map[string]surface.CallHandler{"memory.recall": noop}, map[string]surface.CallHandler{"memory.recall": noop})
+}
+
+// 🔴 #3255: a plugin that reported its instance cannot answer is a failed
+// report — one line with the code and its sentence, `uffici sign-in` named for
+// a lost sign-in — and nothing once it is ready again.
+func TestTheDoctorReportsAPluginThatCannotAnswer(t *testing.T) {
+	double := gatewaytest.New()
+	t.Cleanup(double.Close)
+	config := doctorConfig(t, double)
+	startDaemon(t, config)
+	waitUntil(t, "the doorbell", double.Connected)
+	stateDir := filepath.Join(config.Home, surface.StateDir)
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(stateDir, surface.PluginStatusFile), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"ready":false,"reason":"sign_in_required","since":"2026-12-05T10:00:00Z"}`)
+	out := &syncBuffer{}
+	if code := Doctor(context.Background(), config, out); code != ExitMiss {
+		t.Fatalf("exit %d, want %d:\n%s", code, ExitMiss, out.String())
+	}
+	lines := 0
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "sign_in_required") {
+			lines++
+			if !strings.Contains(line, "uffici sign-in") {
+				t.Fatalf("the line names no sign-in command: %q", line)
+			}
+		}
+	}
+	if lines != 1 {
+		t.Fatalf("%d lines name the code:\n%s", lines, out.String())
+	}
+
+	write(`{"ready":true,"since":"2026-12-05T10:01:00Z"}`)
+	out = &syncBuffer{}
+	if code := Doctor(context.Background(), config, out); code != ExitOK || strings.Contains(out.String(), "not ready") {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+}
+
+func TestEveryStatusCodeHasADoctorSentence(t *testing.T) {
+	for _, code := range []string{wirepkg.StatusSignInRequired, wirepkg.StatusMachinePolicy, wirepkg.StatusModeRefused,
+		wirepkg.StatusConfinementUnavailable, wirepkg.StatusDrift} {
+		if pluginStatusSentences[code] == "" {
+			t.Errorf("no sentence for %s", code)
+		}
+	}
+	if line := describePluginStatus("unheard_of"); !strings.Contains(line, "unheard_of") {
+		t.Fatalf("an unknown code reads %q", line)
+	}
 }

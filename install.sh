@@ -13,6 +13,13 @@
 #   curl -fsSL https://raw.githubusercontent.com/uffici-ai/uffici-companion/main/install.sh \
 #     | UFFICI_PAIRING_CODE=XXXX-XXXX sh -s -- --harness hermes --gateway-url https://agents.uffici.ai
 #
+# A harness whose plugin is its own program names it with `--plugin` beside
+# `--harness` (the portal's line carries both); the script passes both to
+# `uffici setup` and prints them as they are — they name a plugin, never a secret:
+#
+#   curl -fsSL https://raw.githubusercontent.com/uffici-ai/uffici-companion/main/install.sh \
+#     | UFFICI_PAIRING_CODE=XXXX-XXXX sh -s -- --plugin <plugin> --harness <kind> --gateway-url https://agents.uffici.ai
+#
 # This script does exactly one thing itself: it fetches the companion binary for
 # this machine — the release your agents gateway names, else the latest — checks
 # the release's signature (with cosign, when it is on the PATH) and the archive

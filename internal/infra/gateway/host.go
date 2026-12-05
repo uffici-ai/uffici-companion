@@ -9,7 +9,7 @@
 // position (decision 40): cursors come from the ring and go straight back to
 // the platform, and nothing here decides what was answered.
 //
-// 🔴 Secrets: the agent key is sent on the three ticket mints and nowhere else,
+// 🔴 Secrets: the agent key is sent on the four ticket mints and nowhere else,
 // and neither the key, a ticket nor a response body ever reaches a log line or
 // an error string. Every error this package returns is an `*Error` built from a
 // class and a status (ledger class 18: an upstream body in a log).
@@ -82,6 +82,9 @@ type Options struct {
 	// DefaultFilesIdleTimeout.
 	FilesHeaderTimeout time.Duration
 	FilesIdleTimeout   time.Duration
+	// StateDir is `$UFFICI_HOME/state` (#3420), where the platform's feature
+	// list is kept between runs. Empty keeps nothing.
+	StateDir string
 	// Logger receives classified lines only. Nil discards.
 	Logger *slog.Logger
 	// Now and Sleep are the clock, injected so tests neither wait nor race it.
@@ -102,6 +105,8 @@ type Host struct {
 	log       *slog.Logger
 	sleep     sleeper
 	backoff   *backoff
+	// facts is what the gateway told this host about where it stands (#3420).
+	facts *platformFacts
 
 	mu        sync.Mutex
 	open      bool
@@ -182,13 +187,15 @@ func New(options Options) (*Host, error) {
 	if filesIdle <= 0 {
 		filesIdle = DefaultFilesIdleTimeout
 	}
+	facts := newPlatformFacts(options.StateDir, logger)
 	return &Host{
+		facts:     facts,
 		filesHTTP: withHeaderTimeout(options.FilesHTTPClient, headerTimeout),
 		filesIdle: filesIdle,
 		api: &client{
 			base: base, key: options.Key, instanceID: options.InstanceID,
 			userAgent: ClientName + "/" + version, http: httpClient, now: now,
-			tickets: map[string]conversationTicket{},
+			tickets: map[string]conversationTicket{}, facts: facts,
 		},
 		logsAPI: &client{
 			base: base, key: options.Key, instanceID: options.InstanceID,

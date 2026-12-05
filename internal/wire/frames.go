@@ -229,6 +229,9 @@ type Capabilities struct {
 	// PrefetchAttachments asks for a brief's attachments to be downloaded into
 	// the workspace before the brief is handed over.
 	PrefetchAttachments *PrefetchAttachments `json:"prefetchAttachments,omitempty"`
+	// ConversationFolders asks for every file op to resolve inside the folder of
+	// the request's conversation, and for `files.folder` (#3255).
+	ConversationFolders bool `json:"conversationFolders,omitempty"`
 }
 
 // PrefetchAttachments is the plugin's prefetch budget, in bytes per brief.
@@ -310,6 +313,15 @@ const FeatureMemory = "memory"
 // when both are served.
 const FeatureFiles = "files"
 
+// FeatureConversationFolders says a plugin that declared the capability of that
+// name gets per-conversation folders and may call `files.folder` (#3255).
+// Announced only beside FeatureFiles, and only when `files.folder` is served.
+const FeatureConversationFolders = "conversationFolders"
+
+// FeatureStatusReport says the plugin may call `status.report` (#3255): tell the
+// companion its harness instance cannot answer, and why.
+const FeatureStatusReport = "statusReport"
+
 // Cause is the recorded human cause a request answers.
 type Cause struct {
 	EntryID  string `json:"entryId"`
@@ -344,6 +356,10 @@ type Brief struct {
 	// the class and the sentence the agent relays. Optional: absent when nobody
 	// asked and from an older companion.
 	PersonRequested *PersonRequested `json:"personRequested,omitempty"`
+	// PlatformFeatures is the platform's feature list as the companion last
+	// heard it, empty when it heard none. Optional: absent from an older
+	// companion. An open vocabulary: a plugin acts only on a value it knows.
+	PlatformFeatures []string `json:"platformFeatures,omitempty"`
 }
 
 // PersonRequested is a correspondent's request for a person: the transport,
@@ -412,7 +428,7 @@ type Ack struct {
 //
 // 🔴 The gap between the two is real, and it is where the first turn of every
 // run was being lost: a harness connects its platform adapters while it is
-// still starting (Hermes does so "before the gateway reaches running"), and an
+// still starting (#2164: before its gateway reaches running), and an
 // inbound message arriving before its own message handler is installed is
 // discarded without a trace. `hello` means "I am here"; this means "send me
 // work". The companion HOLDS every ring until it arrives.

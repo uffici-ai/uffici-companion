@@ -40,6 +40,15 @@
 				"postsPerMinute",
 				"maxPostBytes"
 			]
+		},
+		"platformFeatures": {
+			"maxItems": 32,
+			"type": "array",
+			"items": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 64
+			}
 		}
 	},
 	"required": [

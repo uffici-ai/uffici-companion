@@ -51,6 +51,9 @@ type Host struct {
 	// files is the file side (#2679): the scripted attachments' bytes, the grants
 	// minted, and the uploads received.
 	files *filesState
+	// platform is where the agent stands (#3420): the organization, the platform's
+	// feature list, the connect facts and the conversations' statuses.
+	platform factsState
 }
 
 // ToolCallRecord is one tool call that reached the host (#2349). The arguments
@@ -131,16 +134,23 @@ func New(script *Script) (*Host, error) {
 	return &Host{
 		Recorder: recorder,
 		script:   script, store: built, requests: map[string]openRequest{}, rung: map[string]string{},
-		files: files,
+		files: files, platform: newFactsState(script),
 	}, nil
 }
 
 // OpenDoorbell registers the companion's handlers. Rings arrive when the runner
 // plays them, not on a timer: a fixture that delivered on its own schedule
 // would make every timing assertion in a script a race.
-func (h *Host) OpenDoorbell(_ context.Context, handlers contracts.Handlers) (contracts.DoorbellClaim, error) {
+func (h *Host) OpenDoorbell(ctx context.Context, handlers contracts.Handlers) (contracts.DoorbellClaim, error) {
 	if handlers.OnRing == nil || handlers.OnCancel == nil || handlers.OnDisconnect == nil {
 		return nil, fmt.Errorf("fixture: OpenDoorbell needs all three handlers; a nil one would drop deliveries silently")
+	}
+	// A stand-in host's one connection is its open: the steps before the first
+	// ring run here, once, before any ring can be played (#3254 requirement 39).
+	if handlers.BeforeRings != nil {
+		if err := handlers.BeforeRings(ctx); err != nil {
+			return nil, fmt.Errorf("fixture: the steps before the first ring did not pass: %w", err)
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -149,6 +159,10 @@ func (h *Host) OpenDoorbell(_ context.Context, handlers contracts.Handlers) (con
 	}
 	h.handlers = handlers
 	h.open = true
+	// The opening's connect ticket answers the current organization (#3420).
+	h.platform.connects = append(h.platform.connects, ConnectRecord{
+		Facts: h.platform.connectFacts, OrganizationID: h.answerTicket(),
+	})
 	return &claim{host: h}, nil
 }
 
@@ -179,6 +193,7 @@ func (h *Host) Ack(_ context.Context, ringID string) error {
 // ReadSince returns the delta for a request, and the context the script gave
 // the conversation (#2331).
 func (h *Host) ReadSince(_ context.Context, conversationID, since, through string, contextBudgetTokens int) (contracts.Read, error) {
+	h.conversationTicket()
 	return h.store.readSince(conversationID, since, through, contextBudgetTokens)
 }
 
@@ -190,6 +205,7 @@ func (h *Host) ContextBudgets() []int {
 
 // ReadOpener returns the recent tail, including the agent's own entries.
 func (h *Host) ReadOpener(_ context.Context, conversationID, through string, budgetTokens int) ([]contracts.Entry, error) {
+	h.conversationTicket()
 	return h.store.readOpener(conversationID, through, budgetTokens)
 }
 

@@ -10,6 +10,7 @@ package hostsuite_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -91,8 +92,12 @@ func fixtureSubject(t *testing.T) hosttest.Subject {
 		ConversationID: "conv_1",
 		Logs:           host,
 		// Already in the script above; the suite seeds the same tool.
-		SeedTool:   func(contracts.Tool) {},
-		ToolAnswer: suiteToolAnswer,
+		SeedTool:              func(contracts.Tool) {},
+		ToolAnswer:            suiteToolAnswer,
+		ChangeOrganization:    host.ChangeOrganization,
+		SetConversationStatus: host.SetConversationStatus,
+		RefuseStatuses:        func() { host.RefuseStatuses(true) },
+		SetPlatformFeatures:   host.SetPlatformFeatures,
 	}
 }
 
@@ -120,6 +125,11 @@ func memorySubject(t *testing.T) hosttest.Subject {
 				`","level":"conversation","distance":null,"text":"`+text+
 				`","at":"2026-10-04T10:00:00.000Z","source":{"kind":"remembered"}}],"degraded":false}`))
 		},
+		// The stub has no tickets: it names what it is told at once.
+		ChangeOrganization:    host.SetOrganization,
+		SetConversationStatus: host.SetConversationStatus,
+		RefuseStatuses:        func() { host.RefuseStatuses(errors.New("no answer")) },
+		SetPlatformFeatures:   host.SetPlatformFeatures,
 	}
 }
 
@@ -199,7 +209,23 @@ func gatewaySubject(t *testing.T) hosttest.Subject {
 				tool.Name: {CallURN: suiteToolAnswer.CallURN, Result: suiteToolAnswer.Result},
 			})
 		},
-		ToolAnswer: suiteToolAnswer,
+		ToolAnswer:         suiteToolAnswer,
+		ChangeOrganization: double.SetOrganization,
+		SetConversationStatus: func(id string, status contracts.ConversationStatus) {
+			double.SetConversationStatus(id, string(status))
+		},
+		RefuseStatuses: func() {
+			double.Inject("reconcile-status", gatewaytest.Injected{
+				Status: 503, Body: gatewaytest.Envelope("platform_unavailable", true, nil),
+			})
+		},
+		SetPlatformFeatures: double.SetPlatformFeatures,
+		AwaitConnected: func() error {
+			if !eventually(double.Connected) {
+				return fmt.Errorf("the doorbell never connected to the double")
+			}
+			return nil
+		},
 	}
 }
 

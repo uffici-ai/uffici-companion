@@ -1,0 +1,129 @@
+package transfer
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"path/filepath"
+	"strings"
+
+	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/surface"
+	"github.com/uffici-ai/uffici-companion/internal/wire"
+)
+
+// folderMode is a conversation's folder: the companion's user alone (#3255).
+const folderMode fs.FileMode = 0o700
+
+// scope is where a request's transfers resolve: the whole workspace (base
+// empty), or — when the plugin asked for it — the request's conversation's
+// folder, `conversations/<conversationId>`, relative to the workspace (#3255).
+// Every localPath on the wire is relative to the scope.
+type scope struct {
+	base string
+}
+
+// scopeOf is a request's conversation and scope. 🔴 The conversation is the
+// companion's own record of the request it delivered, never the plugin's word.
+func (e *Engine) scopeOf(requestID string) (string, scope, error) {
+	conversationID, known := e.host.ConversationOf(requestID)
+	if !known {
+		return "", scope{}, contracts.ErrUnknownRequest
+	}
+	if !e.folders() {
+		return conversationID, scope{}, nil
+	}
+	dir, err := e.ensureFolder(conversationID)
+	if err != nil {
+		return "", scope{}, err
+	}
+	return conversationID, scope{base: dir}, nil
+}
+
+// ensureFolder creates a conversation's folder on first use, through the root,
+// mode 0700 — and refuses one that is not a directory of its own (a link put
+// where the folder goes). Its path is relative to the workspace.
+func (e *Engine) ensureFolder(conversationID string) (string, error) {
+	dir, err := conversationDir(conversationID)
+	if err != nil {
+		return "", err
+	}
+	e.ws.act(actMkdir)
+	if err := e.ws.fs.MkdirAll(ConversationsDir, dirMode); err != nil {
+		return "", fail(ClassLocalWriteFailed, err)
+	}
+	if err := e.ws.fs.Mkdir(filepath.FromSlash(dir), folderMode); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", fail(ClassLocalWriteFailed, err)
+	}
+	info, err := e.ws.fs.Lstat(filepath.FromSlash(dir))
+	if err != nil || !info.IsDir() {
+		return "", &FenceError{Reason: FenceOutside}
+	}
+	return dir, nil
+}
+
+// resolveIn fences a name relative to the scope — or absolute — and refuses one
+// that resolves outside it: a `..`, another conversation's folder, a link
+// leading out of the folder.
+func (e *Engine) resolveIn(in scope, name string) (string, error) {
+	candidate := name
+	if in.base != "" && !filepath.IsAbs(name) {
+		if strings.TrimSpace(name) == "" {
+			return "", &FenceError{Reason: FenceEmpty}
+		}
+		// 🔴 Joined as a string: Resolve refuses a `..` as written, which a clean
+		// would remove first.
+		candidate = in.base + "/" + name
+	}
+	resolved, err := e.ws.Resolve(candidate)
+	if err != nil {
+		return "", err
+	}
+	if in.base != "" {
+		if _, inside := lexicallyInside(filepath.FromSlash(in.base), filepath.FromSlash(e.ws.Rel(resolved))); !inside {
+			return "", &FenceError{Reason: FenceOutside}
+		}
+	}
+	return resolved, nil
+}
+
+// localPath is a resolved path as the wire carries it: relative to the scope.
+func (e *Engine) localPath(in scope, resolved string) string {
+	rel := e.ws.Rel(resolved)
+	if in.base == "" {
+		return rel
+	}
+	inner, _ := lexicallyInside(filepath.FromSlash(in.base), filepath.FromSlash(rel))
+	return inner
+}
+
+type folderPayload struct {
+	RequestID string `json:"requestId"`
+}
+
+type folderResult struct {
+	Path string `json:"path"`
+}
+
+// serveFolder is `files.folder`: `{requestId}` → `{path}`, the absolute folder
+// of the request's conversation, created — so a plugin never builds it by hand.
+// 🔴 Answered `unknown_op` to a plugin that did not ask for folders.
+func (e *Engine) serveFolder(_ context.Context, payload json.RawMessage) (json.RawMessage, error) {
+	if !e.folders() {
+		return nil, &surface.CallFailure{Class: wire.ClassUnknownOp}
+	}
+	var request folderPayload
+	if err := decode(wire.OpFilesFolder, payload, &request); err != nil {
+		return nil, err
+	}
+	conversationID, known := e.host.ConversationOf(request.RequestID)
+	if !known {
+		return nil, callFailure(contracts.ErrUnknownRequest)
+	}
+	dir, err := e.ensureFolder(conversationID)
+	if err != nil {
+		return nil, callFailure(err)
+	}
+	return answer(wire.OpFilesFolder, folderResult{Path: filepath.Join(e.ws.Root(), filepath.FromSlash(dir))})
+}

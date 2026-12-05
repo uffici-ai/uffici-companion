@@ -33,6 +33,9 @@ type Brief struct {
 	// PersonRequested is the read's request for a person (#3190); nil when
 	// nobody asked.
 	PersonRequested *contracts.PersonRequested
+	// PlatformFeatures is the platform's feature list as the host last heard
+	// it, copied at brief time; empty — never nil — when the host knows none.
+	PlatformFeatures []string
 }
 
 // PluginSink is the attached plugin, as the manager sees it.
@@ -146,6 +149,11 @@ type Manager struct {
 	processID string
 	// budget is the context budget the attached plugin declared in hello.
 	budget int
+	// held is the attached plugin's own word that its harness instance cannot
+	// answer (#3255, `status.report {ready: false}`). For delivery a held plugin
+	// is a plugin that has not sent `ready`: no brief, every ring held, and a held
+	// ring that expires closes `no_runtime` — never a posted failure.
+	held bool
 }
 
 // Options configure a Manager. Zero values take the defaults.
@@ -224,7 +232,7 @@ func (m *Manager) Attach(connID string, sink PluginSink, budgetTokens int) {
 // acknowledged request. A reconnect of the same process is still working on it,
 // so it stays open and its reply is accepted on the new connection. A restarted
 // process holds nothing of the old one's turn, so nobody is working on it — on
-// a real Hermes machine it sat silent until its deadline. The plugin's `processId` tells the
+// a real harness machine it sat silent until its deadline. The plugin's `processId` tells the
 // two apart: a DIFFERENT id moves every acknowledged request back to delivered,
 // so the attach's RedeliverOpen sends it again, counted as a redelivery — a
 // harness that restarts on every brief still ends in `redelivery_exhausted`.
@@ -256,7 +264,7 @@ func (m *Manager) BindProcess(processID string) int {
 				// the ack sweep judged the request overdue in the moment before the
 				// attach's RedeliverOpen restamped it and redelivered it as well: two
 				// briefs to the new harness, two redeliveries spent per restart (seen
-				// on a real Hermes machine). Still non-zero, so the redelivery counts as one.
+				// on a real harness machine). Still non-zero, so the redelivery counts as one.
 				request.DeliveredAt = m.now()
 				reopened++
 			}
@@ -300,6 +308,15 @@ func (m *Manager) Detach(connID string) {
 	}
 	m.sink = nil
 	m.connID = ""
+}
+
+// SetHold holds or releases delivery to the attached plugin (#3255). Holding
+// sends nothing; the caller follows a release with RedeliverOpen, as an attach
+// does, so what was held is briefed.
+func (m *Manager) SetHold(held bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.held = held
 }
 
 // Attached reports whether a plugin is connected.
@@ -395,6 +412,11 @@ func (m *Manager) deliver(ctx context.Context, request *Request) error {
 
 	m.mu.Lock()
 	sink, connID := m.sink, m.connID
+	if m.held {
+		// 🔴 A held plugin is no plugin, for delivery (#3255): the ring waits as
+		// it waits before `ready`, and the release's RedeliverOpen briefs it.
+		sink = nil
+	}
 	withdrawn := request.State.Terminal()
 	if sink == nil || withdrawn {
 		// 🔴 Cleared in the SAME critical section that found no sink: an Attach
@@ -491,6 +513,10 @@ func (m *Manager) brief(ctx context.Context, request *Request, read contracts.Re
 		ContextChanged:  read.ContextChanged,
 		ChannelSend:     read.ChannelSend,
 		PersonRequested: read.PersonRequested,
+		// 🔴 Read at brief time, never cached on the request: a list the platform
+		// changed between two rings reaches the next brief. Copied, never parsed —
+		// the companion branches on no value of it.
+		PlatformFeatures: m.platformFeatures(),
 	}
 	if err := sink.SendBrief(ctx, brief); err != nil {
 		// 🔴 A send that failed because ANOTHER connection replaced this one keeps
@@ -555,6 +581,13 @@ func (m *Manager) brief(ctx context.Context, request *Request, read contracts.Re
 	return nil
 }
 
+// platformFeatures is the host's feature list for a brief: a copy, empty when
+// the host knows none, so a plugin always reads a list.
+func (m *Manager) platformFeatures() []string {
+	features, _ := m.host.PlatformFeatures()
+	return append([]string{}, features...)
+}
+
 // doneBriefing clears a delivery's in-flight mark on a path that sent nothing.
 func (m *Manager) doneBriefing(request *Request) {
 	m.mu.Lock()
@@ -579,6 +612,10 @@ func (m *Manager) cancel(ctx context.Context, request *Request, reason contracts
 		m.mu.Unlock()
 		return nil
 	}
+	// Whether the plugin attached NOW was ever handed this request — read before
+	// the ownership is forgotten below.
+	owned := m.connOf[request.RequestID] == m.connID && m.connID != ""
+	unbriefed := request.State == StateDelivered
 	switch reason {
 	case contracts.CancelExpired:
 		request.State = StateExpired
@@ -589,6 +626,11 @@ func (m *Manager) cancel(ctx context.Context, request *Request, reason contracts
 	// frame handled while the sends below are on the wire must not decide it.
 	outcome := OutcomeFor(request.State, contracts.OutcomeCancelled)
 	sink := m.sink
+	if m.held && !owned {
+		// A held plugin was never handed this request: there is nothing to cancel
+		// on its side, exactly as with no plugin attached.
+		sink = nil
+	}
 	// 🔴 An expiry closes upstream as an ERROR with a class the platform turns into
 	// the "did not answer" note (#2842): `no_runtime` when no plugin is attached —
 	// a ring held on a machine whose harness is down, the incident's shape — and
@@ -608,7 +650,10 @@ func (m *Manager) cancel(ctx context.Context, request *Request, reason contracts
 			outcome = contracts.OutcomeCancelled
 		} else {
 			errorClass = "timeout"
-			if sink == nil {
+			// 🔴 A held plugin that never acknowledged the request is a harness that
+			// cannot answer (#3255): the same class as no plugin at all, so the
+			// platform's missed-request alert hears of the instance's fault.
+			if sink == nil || (m.held && unbriefed) {
 				errorClass = "no_runtime"
 			}
 		}
@@ -790,7 +835,9 @@ func (m *Manager) redeliver(ctx context.Context, request *Request) error {
 	// ack sweep and RedeliverOpen choose requests under one lock and deliver under
 	// another, so both may have chosen this one. A request whose delivery is in
 	// flight is never delivered a second time, and is not counted again.
-	if request.briefing {
+	if request.briefing || m.held {
+		// A held plugin is redelivered nothing, and nothing is counted: the
+		// release's RedeliverOpen sends it (#3255).
 		m.mu.Unlock()
 		return nil
 	}

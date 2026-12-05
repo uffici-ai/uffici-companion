@@ -35,6 +35,9 @@ type Surface struct {
 	// calls serves the `call` frame's ops (#2028): `logs.push`, `tools.list` and
 	// `tools.call` in production; any other op is `unknown_op`.
 	calls map[string]CallHandler
+	// onHello hears every accepted hello (#3254): the supervisor's word that a
+	// plugin process it started came up.
+	onHello func()
 
 	// handlers tracks the live connection handlers, so Shutdown can wait for a
 	// close frame to be written before the caller tears the listener down.
@@ -67,6 +70,15 @@ type Surface struct {
 	prefetch *wire.PrefetchAttachments
 	// workspace is the workspace's path, named in the hello beside `files`.
 	workspace string
+	// foldersAsked is the ATTACHED plugin's ask for a folder per conversation
+	// (#3255), false while none is connected or when it did not ask.
+	foldersAsked bool
+	// status is the attached connection's readiness (#3255).
+	status connStatus
+	// stateDir is where the plugin's last status report is kept for the doctor;
+	// empty keeps no file.
+	stateDir string
+	now      func() time.Time
 }
 
 // PrefetchAsked reports the connected plugin's prefetch budget and whether it
@@ -151,6 +163,14 @@ type Options struct {
 	// Workspace is the workspace's path as this companion sees it (#2673), named
 	// in the hello beside the `files` feature; empty serves no files feature.
 	Workspace string
+	// StateDir is the companion's state directory, `$UFFICI_HOME/state`
+	// (#3255): the plugin's last status report is kept there. Empty keeps none.
+	StateDir string
+	// Now is the clock, injected for the status report's `since`.
+	Now func() time.Time
+	// OnHello is called after every hello the surface accepts (#3254
+	// requirement 19); nil calls nothing.
+	OnHello func()
 }
 
 // New builds a Surface over a listener and a request manager.
@@ -175,9 +195,14 @@ func New(listener contracts.Listener, manager *requests.Manager, options Options
 	if version == "" {
 		version = "0.0.0-dev"
 	}
+	now := options.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Surface{
 		listener: listener, manager: manager, token: options.Token, log: logger, version: version,
-		calls: options.Calls, workspace: options.Workspace,
+		calls: options.Calls, workspace: options.Workspace, stateDir: options.StateDir, now: now,
+		onHello: options.OnHello,
 	}, nil
 }
 
@@ -238,7 +263,13 @@ func (s *Surface) handle(ctx context.Context, conn contracts.Conn) {
 		asked := *hello.Capabilities.PrefetchAttachments
 		s.prefetch = &asked
 	}
+	s.foldersAsked = hello.Capabilities != nil && hello.Capabilities.ConversationFolders
 	s.mu.Unlock()
+	// A new connection starts with no report: held until `ready`, as always.
+	s.resetStatus()
+	if s.onHello != nil {
+		s.onHello()
+	}
 	s.log.Info("plugin connected",
 		slog.String("conn", connID),
 		slog.String("harness", hello.Harness),
@@ -298,6 +329,9 @@ func (s *Surface) maybeReady(ctx context.Context, connID string, raw []byte) boo
 		return true
 	}
 
+	// 🔴 The hold BEFORE the attach (#3255): a plugin that reported it cannot
+	// answer before its `ready` frame is attached held, and is briefed nothing.
+	s.applyStatus(connID, func(c *connStatus) { c.readyFrame = true })
 	s.manager.Attach(connID, sink, budget)
 	// 🔴 Before the redelivery below: a RESTARTED harness is handed what its
 	// predecessor had acknowledged, a reconnect of the same one is not (#2234).
@@ -553,8 +587,11 @@ func (s *Surface) release(connID string) {
 	s.drift = nil
 	s.support = nil
 	s.prefetch = nil
+	s.foldersAsked = false
 	s.mu.Unlock()
 	s.manager.Detach(connID)
+	// The state is the connection's: a restarted plugin starts held (#3255).
+	s.resetStatus()
 }
 
 func (s *Surface) nextConnID() string {
@@ -683,7 +720,15 @@ func (s *Surface) features() []string {
 	// localPath against the workspace the hello names.
 	if s.calls[wire.OpFilesDownload] != nil && s.calls[wire.OpFilesUpload] != nil && s.workspace != "" {
 		features = append(features, wire.FeatureFiles)
+		// 🔴 `conversationFolders` only beside `files` and only when `files.folder`
+		// is served (#3255): a plugin told so resolves every localPath against its
+		// conversation's folder.
+		if s.calls[wire.OpFilesFolder] != nil {
+			features = append(features, wire.FeatureConversationFolders)
+		}
 	}
+	// `status.report` is the surface's own op, always served (#3255).
+	features = append(features, wire.FeatureStatusReport)
 	return features
 }
 
@@ -729,6 +774,13 @@ func (f *frameSink) SendBrief(ctx context.Context, brief requests.Brief) error {
 			Channel: p.Channel, RequestedAt: p.RequestedAt, Class: p.Class, Instruction: p.Instruction,
 		}
 	}
+	// Always a list, empty when the platform named none (#3420): the plugin acts
+	// on the values it knows, and an older plugin ignores the key.
+	features := brief.PlatformFeatures
+	if features == nil {
+		features = []string{}
+	}
+	frame["platformFeatures"] = features
 	return f.send(ctx, frame)
 }
 

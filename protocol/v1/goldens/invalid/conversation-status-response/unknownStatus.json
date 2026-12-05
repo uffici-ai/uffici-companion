@@ -1,0 +1,8 @@
+{
+	"reason": "a status is one of the five; there is no sixth a companion could act on (#3420)",
+	"value": {
+		"statuses": {
+			"a1b2c3d4-e5f6-4789-8abc-def012345678": "deleted"
+		}
+	}
+}

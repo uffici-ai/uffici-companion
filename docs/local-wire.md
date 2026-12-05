@@ -91,8 +91,13 @@ that omits it is one that predates it.
 what its harness needs. Today one: `prefetchAttachments` `{maxBytes}` asks the
 companion to download a brief's attachments into the [workspace](#the-workspace)
 before handing the brief over, up to `maxBytes` per brief (the companion's own
-cap may be lower). A plugin that omits it is asked nothing and gets nothing
-prefetched; an unknown capability is ignored.
+cap may be lower). `conversationFolders: true` asks the companion to give every
+conversation a folder of its own inside the workspace and to resolve every
+transfer of a request inside its conversation's folder (see
+[`files.folder`](#filesfolder)). A plugin that omits a capability is asked
+nothing and gets nothing; an unknown capability, and an unknown top-level key, is
+ignored and dropped, never a reason to refuse the hello — the plugin sends its
+hello before it has seen the companion's, so it cannot gate one on the other.
 
 **Companion → plugin**: `companionVersion`, and once known, `agentSlug` and
 `orgSlug`. `features`, optional, lists what this companion can carry beyond what
@@ -103,8 +108,14 @@ accepted; `tools` means the plugin may call [`tools.list`](#toolslist) and
 [`tools.call`](#toolscall), and a `post` may carry `citations` and `activity`. `rerun`, only ever beside `tools`, means the plugin may call [`tools.rerun`](#toolsrerun). `memory` means the plugin may call the four [`memory.*`](#memoryrecall-memoryremember-memoryforget-memoryunfold) ops. `files` means the plugin may call
 [`files.download` and `files.upload`](#filesdownload-filesupload), and the hello
 then also carries `workspace`: the workspace's absolute path **as the companion
-sees it**, which every `localPath` on this wire is relative to. An
-absent list means none, and a plugin ignores a name it does not know.
+sees it**, which every `localPath` on this wire is relative to.
+`conversationFolders`, only ever beside `files`, means the companion honours the
+plugin's `conversationFolders` capability and serves [`files.folder`](#filesfolder);
+every `localPath` is then relative to the request's conversation's folder instead.
+A plugin that does not see it never sends `files.folder` and relies on no
+per-conversation resolution. `statusReport` means the plugin may call
+[`status.report`](#statusreport). An absent list means none, and a plugin ignores
+a name it does not know.
 
 ### `ready` — plugin → companion
 
@@ -161,6 +172,7 @@ Opens one request on one conversation: `requestId`, `conversationId`, `reason`
 - `contextChanged`, optional, names the context levels a person changed since the agent last answered in this conversation — see [the context](#the-context). Absent when nothing changed, before the agent's first answer there, and from a companion that predates it.
 - `channelSend`, optional, says this conversation's channel will not send a free-form reply now — see [the context](#the-context). Absent whenever the channel sends, and from a companion that predates it.
 - `personRequested`, optional, says the person asked to talk to a person — see [the context](#the-context). Absent when nobody asked, once a member takes the conversation over, and from a companion that predates it.
+- `platformFeatures`, optional, is the platform's feature list as the companion last heard it: a list of short names, empty when the platform named none. The vocabulary is open — the plugin acts only on a name it knows and ignores every other, and treats a missing key, from a companion that predates it, as an empty list.
 
 ### `ack` — plugin → companion
 
@@ -337,6 +349,73 @@ after a dropped connection.
 - Neither paths, file names nor anything Uffici granted reach a log line. The companion logs one line per transfer: the op, the request, a transfer id, the byte count and the class.
 - Sent only to a companion whose `hello` lists the `files` feature.
 
+#### `files.folder`
+
+`{requestId}` → `{path}`: the absolute path of the folder that belongs to the
+request's conversation, `<workspace>/conversations/<conversationId>/`, created
+`0700` on first use, so a plugin never builds it by hand. Answered `unknown_op`
+to a plugin whose hello did not ask for `conversationFolders`, and sent only to a
+companion whose hello lists the `conversationFolders` feature.
+
+With the capability, every transfer of a request resolves inside that folder:
+
+- The conversation is the one the companion recorded for the request it
+  delivered — never a value from the plugin. A `requestId` with no open request
+  is `not_permitted`.
+- 🔴 The conversation id becomes a path segment only once it has the shape of a
+  UUID (lower-case hex, `8-4-4-4-12`); anything else — empty, `.`, `..`, upper
+  case, a separator — is `not_permitted` `{"class": "path_refused"}`, and nothing
+  is created. The same check guards every conversation path the companion builds,
+  with the capability or without it.
+- A download by `attachmentId` lands at `<folder>/<attachmentId>-<name>`, one by
+  `path` at `<folder>/files/<path>` — never under the workspace's shared `files/`.
+  A prefetched attachment lands at the top of the folder, its `localPath`
+  `<attachmentId>-<name>`.
+- An upload's `localPath` is relative to the folder, or absolute and inside it;
+  whatever resolves outside the folder — a `..`, another conversation's folder, a
+  link leading out — is `path_refused` and nothing is read or written.
+- Partial downloads stay in the companion's own `.uffici/partial`; nothing of one
+  conversation is ever created inside another's folder.
+
+#### `status.report`
+
+`{ready, reason?}` → `{}`: the plugin's statement that its harness instance —
+the harness as installed on this machine — can answer, or cannot and why.
+Accepted at any time after the `hello`, before or after `ready`; it carries no
+`requestId`. `reason` is required exactly when `ready` is false, and is one of
+five closed codes, each about the instance and never about one turn:
+
+- `sign_in_required` — the instance is not signed in, or its sign-in expired;
+- `machine_policy` — a policy on the machine overrides the instance;
+- `mode_refused` — the mode the harness last reported is not the one the plugin set;
+- `confinement_unavailable` — the instance's confinement cannot start on this machine;
+- `drift` — the instance is no longer as the plugin configured it: its home or
+  configuration differs from what the plugin wrote, a folder could not be made
+  safe, a permission request reached a plugin whose settings say none may arrive,
+  or the plugin could not name a session before its first prompt. Reported at
+  once, never at the next start.
+
+A plugin's own log line, not the code, names which cause it was.
+
+`{ready: false}` makes the companion treat the plugin, for delivery, exactly as
+one that has not sent `ready`: no brief is sent, a ring is held, and a held ring
+that reaches its deadline closes upstream `error` / `no_runtime` with nothing
+posted — the platform's "did not answer" note and its missed-request alert. The
+connection stays open and every other op is answered (`logs.push` above all); a
+request the plugin had already acknowledged stays the plugin's to close.
+`{ready: true}` clears it and delivers what is held — but never stands in for the
+`ready` frame: a plugin that has not sent `ready` receives nothing, whatever it
+reports. A repeated report changes nothing, and the state is the connection's:
+cleared when the plugin disconnects.
+
+The companion keeps the last report in `$UFFICI_HOME/state/plugin-status.json`
+(`{ready, reason?, since}`, mode `0600`, absent while there is no report), which
+`uffici doctor` reads, and writes one line per change: `warn` `plugin not ready`
+with the code, `info` `plugin ready again` on the return. The `ready` frame,
+when no report was made, counts as `{ready: true}`.
+
+Sent only to a companion whose `hello` lists the `statusReport` feature.
+
 ### `result` — companion → plugin
 
 The one answer to a `call`. Fields: `callId`, then **exactly one** of `payload` (success) or `error`.
@@ -396,7 +475,11 @@ call names, and every file it downloads, is inside it.
   companion can write to it, and the companion's `hello` names it.
 - **Its layout**: `conversations/<conversationId>/` for attachments,
   `files/<path>` for files downloaded from Files, and anything the harness writes
-  there itself. `.uffici/` is the companion's own and is refused to every call.
+  there itself. A plugin that asked for `conversationFolders` gets every
+  conversation's files inside `conversations/<conversationId>/` (mode `0700`),
+  Files downloads under that folder's own `files/`, and every `localPath`
+  relative to it ([`files.folder`](#filesfolder)). Removing a folder is not this
+  version's. `.uffici/` is the companion's own and is refused to every call.
 - 🔴 **The fence.** Every path a call names is resolved through the
   filesystem's own links to inside the workspace, or refused: a `..` segment, a
   path outside it, a link that leads out of it, and any hidden name — a segment
@@ -544,6 +627,23 @@ tolerance: a new entry kind must arrive with no version bump, as `summary` did.
 Closed vocabularies — `ack.outcome`, `ack.session`, `done.outcome`,
 `done.errorClass`, `cancel.reason`, `author.type`, `result.error.class`, and the close reasons — are
 enums on purpose. A new value there **is** a new version.
+
+## Changing the wire
+
+`MANIFEST.json` is maintained by hand, and one procedure changes it — no total is
+edited outside it, and two people never regenerate it at once:
+
+1. Add the schema or golden under `wire/v1/`.
+2. Recount: the frame's or op's row (`frames` / `ops`, `valid` and `invalid`) and
+   `totals` (`schemas`, `valid`, `invalid`) move with the files you added. An
+   `ops` row's name follows the wire's op pattern, `^[a-z][a-z0-9_.-]{0,127}$`.
+3. Document every new field here.
+4. Copy `wire/v1/` byte for byte into every plugin's copy of it — every plugin
+   carries one.
+
+The companion's manifest test fails when a row or a total disagrees with the
+files on disk, or an `ops` name breaks the pattern; at the source, a parity test
+fails when a plugin's copy differs.
 
 ## Bounds
 

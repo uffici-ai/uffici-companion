@@ -174,6 +174,28 @@ func TestAValidHelloIsAnswered(t *testing.T) {
 	}
 }
 
+// #3254: the supervisor hears every accepted hello, and never a refused one.
+func TestOnHelloHearsOnlyAcceptedHellos(t *testing.T) {
+	heard := make(chan struct{}, 4)
+	r := newRigWith(t, Options{OnHello: func() { heard <- struct{}{} }})
+	refused := r.dial(t, "the-wrong-token-------------------", true)
+	waitClosed(t, refused)
+	select {
+	case <-heard:
+		t.Fatal("a refused hello was heard")
+	default:
+	}
+	conn := r.dial(t, testToken, true)
+	if frame := receive(t, conn); frame["type"] != "hello" {
+		t.Fatalf("answered %v", frame["type"])
+	}
+	select {
+	case <-heard:
+	case <-time.After(5 * time.Second):
+		t.Fatal("an accepted hello was not heard")
+	}
+}
+
 // 🔴 The token is the only thing standing between this wire and a different
 // local process. A wrong one closes with `unauthorized`, never with a hint.
 func TestAWrongTokenIsRefused(t *testing.T) {
@@ -707,8 +729,8 @@ func TestAQuestionIsAdvertisedAndRelayed(t *testing.T) {
 	conn := r.dial(t, testToken, true)
 	hello := receive(t, conn)
 	features, _ := hello["features"].([]any)
-	if len(features) != 2 || features[0] != "question" || features[1] != "redelivery" {
-		t.Fatalf("the companion's hello lists %v, want [question redelivery] — this rig serves no tool ops", hello["features"])
+	if len(features) != 3 || features[0] != "question" || features[1] != "redelivery" || features[2] != "statusReport" {
+		t.Fatalf("the companion's hello lists %v, want [question redelivery statusReport] — this rig serves no tool ops", hello["features"])
 	}
 	raw, _ := json.Marshal(hello)
 	if err := wire.Validate(raw); err != nil {

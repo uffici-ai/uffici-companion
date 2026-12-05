@@ -219,3 +219,38 @@ func TestABriefNamesAClosedSendWindowOnlyWhenThereIsOne(t *testing.T) {
 		t.Fatal("a brief whose channel sends carried the key")
 	}
 }
+
+// The platform's feature list (#3420): on every brief as a VALID frame, carried
+// one to one, and an empty list — never an absent key — when the host knows none.
+func TestABriefAlwaysCarriesThePlatformFeatures(t *testing.T) {
+	conn := &bytesConn{}
+	sink := &frameSink{conn: conn}
+	known := briefWith(nil)
+	known.PlatformFeatures = []string{"x", "a-value-nobody-knows"}
+	if err := sink.SendBrief(context.Background(), known); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.SendBrief(context.Background(), briefWith(nil)); err != nil {
+		t.Fatal(err)
+	}
+	for i, raw := range conn.frames {
+		if err := wire.Validate(raw); err != nil {
+			t.Fatalf("brief %d is not a valid frame: %v", i, err)
+		}
+	}
+	var first wire.Brief
+	if err := json.Unmarshal(conn.frames[0], &first); err != nil {
+		t.Fatal(err)
+	}
+	if len(first.PlatformFeatures) != 2 || first.PlatformFeatures[0] != "x" || first.PlatformFeatures[1] != "a-value-nobody-knows" {
+		t.Fatalf("the list reached the wire as %#v", first.PlatformFeatures)
+	}
+	var second map[string]any
+	if err := json.Unmarshal(conn.frames[1], &second); err != nil {
+		t.Fatal(err)
+	}
+	features, present := second["platformFeatures"].([]any)
+	if !present || len(features) != 0 {
+		t.Fatalf("a brief with no list carried %#v, want an empty list", second["platformFeatures"])
+	}
+}

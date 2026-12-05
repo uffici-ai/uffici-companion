@@ -27,8 +27,24 @@ const (
 // and every side effect injected so the whole run is testable in a temporary
 // directory against a loopback release server.
 type Options struct {
-	// Harness is the kind whose plugin to install (`hermes`); empty installs none.
+	// Harness is the kind whose plugin to install, as the portal's install line
+	// names it; empty installs none.
 	Harness string
+	// Plugin is a plugin that is its own process (#3254): its release is
+	// PluginRepoPrefix and Plugin, its asset that name and `-<Harness>`. Empty keeps
+	// the version 1 path, exactly as before.
+	Plugin string
+	// PluginDir is an unpacked plugin directory, set up with no fetch and no
+	// signature — a development build's only (DevBuild).
+	PluginDir string
+	// DevBuild is whether this binary is an unstamped development build.
+	DevBuild bool
+	// SignInTerminal is the person's terminal a sign-in step is attached to;
+	// nil is a run with none, which prints `uffici sign-in` for later.
+	SignInTerminal *Terminal
+	// DefaultHome is the companion's home when none is named, for the commands
+	// setup tells the person to run later.
+	DefaultHome string
 	// HarnessVersion is what pairing declares to the admin.
 	HarnessVersion string
 	// HarnessHome overrides the manifest's `homeEnv` / `defaultHome`.
@@ -98,17 +114,25 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	}
 	// The plugin's version: a pin, else the train's, else what the gateway names,
 	// else the latest — and one line saying which path chose it.
-	if opts.Harness != "" {
+	if opts.Harness != "" && opts.PluginDir == "" {
 		opts.PluginVersion = NonEmpty(opts.PluginVersion, opts.Version)
 		if opts.PluginVersion == "" {
 			ask := opts.Gateway
 			if ask == nil {
-				ask = opts.Release("uffici-for-" + opts.Harness).GatewayVersion
+				ask = opts.Release(pluginRepo(opts)).GatewayVersion
 			}
 			choice := askGateway(ctx, ask, opts.GatewayURL)
 			_, _ = fmt.Fprintln(out, choice.Line())
 			opts.PluginVersion = choice.version()
 		}
+	}
+	// A plugin that is its own process takes its own order (#3254).
+	if opts.Plugin != "" || opts.PluginDir != "" {
+		if opts.Plugin == "" {
+			_, _ = fmt.Fprintln(out, "uffici setup: --plugin-dir needs --plugin, the plugin's name")
+			return ExitConfig
+		}
+		return runPluginSetup(ctx, opts, out)
 	}
 	// Every step is announced BEFORE it runs — the person reads what is about to
 	// happen, and a step that hangs is named — and confirmed after.
@@ -127,35 +151,9 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 
 	// Pairing FIRST, then the service: a service started before a key exists
 	// crash-loops on "no agent key" until pairing lands, and can trip systemd's
-	// start limit on the way. A key already in place is kept — a re-run of the
-	// line is an upgrade, not a new pairing, which would mint a key an admin
-	// then has to revoke — UNLESS the line carries a code from the portal
-	// (#2209): an admin asked for that command to re-pair this machine.
-	if !opts.NoPair {
-		keyPath := filepath.Join(opts.CompanionHome, "agent-key")
-		_, statErr := os.Stat(keyPath)
-		paired := statErr == nil
-		switch {
-		case paired && opts.PairingCode == "":
-			_, _ = fmt.Fprintf(out, "already paired: %s exists; run `uffici pair` to pair again\n", keyPath)
-		case opts.DryRun && opts.PairingCode != "":
-			_, _ = fmt.Fprintln(out, "would pair with the code from the portal")
-		case opts.DryRun:
-			_, _ = fmt.Fprintf(out, "would pair this machine with your agent (uffici pair --harness %s)\n", NonEmpty(opts.Harness, "unknown"))
-		default:
-			switch {
-			case paired:
-				_, _ = fmt.Fprintf(out, "step: pair this machine again with the code from the portal — the new key replaces %s; the old one keeps working for a short overlap\n", keyPath)
-			case opts.PairingCode != "":
-				_, _ = fmt.Fprintln(out, "step: pair this machine with your agent, with the code from the portal")
-			default:
-				_, _ = fmt.Fprintln(out, "step: pair this machine with your agent")
-			}
-			if code := opts.Pair(ctx); code != ExitOK {
-				_, _ = fmt.Fprintln(out, "uffici setup: pairing did not complete; nothing after it was done")
-				return code
-			}
-		}
+	// start limit on the way.
+	if code := pairStep(ctx, opts, out); code != ExitOK {
+		return code
 	}
 
 	if !opts.NoService {
@@ -222,6 +220,56 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	return opts.Doctor(ctx)
 }
 
+// pairStep pairs this machine unless told not to. A key already in place is
+// kept — a re-run of the line is an upgrade, not a new pairing, which would
+// mint a key an admin then has to revoke — UNLESS the line carries a code from
+// the portal (#2209): an admin asked for that command to re-pair this machine.
+func pairStep(ctx context.Context, opts Options, out io.Writer) int {
+	// Pairing FIRST, then the service: a service started before a key exists
+	// crash-loops on "no agent key" until pairing lands, and can trip systemd's
+	// start limit on the way. A key already in place is kept — a re-run of the
+	// line is an upgrade, not a new pairing, which would mint a key an admin
+	// then has to revoke — UNLESS the line carries a code from the portal
+	// (#2209): an admin asked for that command to re-pair this machine.
+	if opts.NoPair {
+		return ExitOK
+	}
+	keyPath := filepath.Join(opts.CompanionHome, "agent-key")
+	_, statErr := os.Stat(keyPath)
+	paired := statErr == nil
+	switch {
+	case paired && opts.PairingCode == "":
+		_, _ = fmt.Fprintf(out, "already paired: %s exists; run `uffici pair` to pair again\n", keyPath)
+	case opts.DryRun && opts.PairingCode != "":
+		_, _ = fmt.Fprintln(out, "would pair with the code from the portal")
+	case opts.DryRun:
+		_, _ = fmt.Fprintf(out, "would pair this machine with your agent (uffici pair --harness %s)\n", NonEmpty(opts.Harness, "unknown"))
+	default:
+		switch {
+		case paired:
+			_, _ = fmt.Fprintf(out, "step: pair this machine again with the code from the portal — the new key replaces %s; the old one keeps working for a short overlap\n", keyPath)
+		case opts.PairingCode != "":
+			_, _ = fmt.Fprintln(out, "step: pair this machine with your agent, with the code from the portal")
+		default:
+			_, _ = fmt.Fprintln(out, "step: pair this machine with your agent")
+		}
+		if code := opts.Pair(ctx); code != ExitOK {
+			_, _ = fmt.Fprintln(out, "uffici setup: pairing did not complete; nothing after it was done")
+			return code
+		}
+	}
+	return ExitOK
+}
+
+// pluginRepo is the release repository of the plugin a setup installs: the
+// named plugin's, else the harness kind's (version 1).
+func pluginRepo(opts Options) string {
+	if opts.Plugin != "" {
+		return PluginRepoPrefix + opts.Plugin
+	}
+	return PluginRepoPrefix + opts.Harness
+}
+
 // NonEmpty is value, or fallback when value is empty.
 func NonEmpty(value, fallback string) string {
 	if value == "" {
@@ -265,7 +313,7 @@ type installedPlugin struct {
 }
 
 func installPlugin(ctx context.Context, opts Options, out io.Writer, do func(string, func() error) error) (installedPlugin, error) {
-	repo := "uffici-for-" + opts.Harness
+	repo := PluginRepoPrefix + opts.Harness
 	release := opts.Release(repo)
 	if opts.PluginVersion != "" {
 		release.Version = opts.PluginVersion

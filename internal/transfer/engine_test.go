@@ -559,7 +559,7 @@ func TestTheOpsAnswerOnTheWire(t *testing.T) {
 	host := newFakeHost(data)
 	engine, ws := newEngine(t, host)
 	handlers := engine.Handlers()
-	if len(handlers) != 2 || handlers[wire.OpFilesDownload] == nil || handlers[wire.OpFilesUpload] == nil {
+	if len(handlers) != 3 || handlers[wire.OpFilesDownload] == nil || handlers[wire.OpFilesUpload] == nil || handlers[wire.OpFilesFolder] == nil {
 		t.Fatalf("handlers %v", handlers)
 	}
 	var none *Engine

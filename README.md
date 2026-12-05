@@ -573,6 +573,40 @@ it does not know rather than skipping a step. The same holds for files: the comp
 them the same way for every harness, and how a harness shows an image or sends a document is
 its plugin's business.
 
+### A plugin that is its own program
+
+Some plugins are not loaded by the harness: they are a program of their own that drives the
+harness for the companion. Such a plugin is named with `--plugin` beside `--harness`
+(`uffici setup --plugin <plugin> --harness <kind>`; the portal's install line carries both),
+and its manifest says so (`manifestVersion: 2`). For one, `uffici setup`:
+
+- checks, before any pairing code is spent, that the tools the plugin needs are installed and
+  new enough, runs the plugin's own check of this machine, and shows its notice for you to
+  confirm;
+- installs the plugin into a directory of its own under the companion's home, with a data
+  directory and a separate home for the harness the plugin runs, and records the exact path
+  of every tool it found;
+- runs each of the plugin's steps with only the environment the companion builds: the search
+  path of the recorded tools, the plugin's own directories, the locale variables the manifest
+  names, and nothing else of yours. A step's output goes to your terminal and is never kept;
+- offers the plugin's sign-in at your terminal, or, with no terminal, prints
+  `uffici sign-in` for you to run later.
+
+`uffici run` then starts the plugin itself, in a process group of its own, and restarts it
+when it exits — waiting longer each time, up to a minute. Stopping the companion stops the
+plugin and everything it started. An upgraded plugin that never connects is replaced by the
+version before it. The plugin's own output passes the companion's redaction before it is kept
+with the companion's lines.
+
+```sh
+uffici sign-in                  # sign the plugin's harness in, at this terminal
+uffici sign-in --print-command  # only say what to run
+```
+
+`uffici doctor` shows such a plugin's version and source, each tool it needs (recorded and
+present), its notice, how to sign in, the plugin's own check, and whether its process is
+running, restarting or was not started — and why.
+
 Plugin authors: the wire is specified in [docs/local-wire.md](docs/local-wire.md), the
 manifest's schema is [internal/setup/manifest.schema.json](internal/setup/manifest.schema.json),
 and a scripted stand-in for Uffici lets a plugin be tested without an account

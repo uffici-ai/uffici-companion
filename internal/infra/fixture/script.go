@@ -52,6 +52,12 @@ type Script struct {
 	Results map[string]ScriptResult `json:"results,omitempty"`
 	// Memory scripts the agent's memory (#2385); nil is a working memory.
 	Memory *ScriptMemory `json:"memory,omitempty"`
+	// OrganizationID is the organization the connect and conversation tickets
+	// answer (#3420); empty is not known.
+	OrganizationID string `json:"organizationId,omitempty"`
+	// PlatformFeatures is the platform's feature list PlatformFeatures answers
+	// from the start (#3420); nil is the empty list.
+	PlatformFeatures []string `json:"platformFeatures,omitempty"`
 }
 
 // ScriptMemory scripts the agent's memory (#2385).

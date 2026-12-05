@@ -54,6 +54,9 @@ type PushHandler struct {
 	Redactor *redact.Redactor
 	// Now stamps a line whose timestamp does not parse.
 	Now func() time.Time
+	// Tap sees every entry the ring takes, after its redaction and clip
+	// (#3254 requirement 44); nil sees nothing.
+	Tap func(Entry)
 
 	inFlight atomic.Bool
 }
@@ -105,7 +108,7 @@ func (h *PushHandler) Handle(_ context.Context, payload json.RawMessage) (json.R
 		message, n := h.Redactor.Apply(e.Message)
 		logger, m := h.Redactor.Apply(e.Logger)
 		attrs, k := EncodeAttrs(e.Attrs, h.Redactor)
-		h.Ring.Push(Entry{
+		entry := Entry{
 			TS:         normalizeTS(e.TS, now),
 			Source:     e.Source,
 			Level:      e.Level,
@@ -113,7 +116,11 @@ func (h *PushHandler) Handle(_ context.Context, payload json.RawMessage) (json.R
 			Message:    redact.Clip(message, MaxMessageBytes),
 			Attrs:      attrs,
 			Redactions: n + m + k,
-		})
+		}
+		h.Ring.Push(entry)
+		if h.Tap != nil {
+			h.Tap(entry)
+		}
 		result.Accepted++
 	}
 	if h.Ring.Bytes() >= FlushAtBytes && h.Shipper != nil {

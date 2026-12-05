@@ -42,6 +42,23 @@ const (
 const (
 	OpFilesDownload = "files.download"
 	OpFilesUpload   = "files.upload"
+	// OpFilesFolder answers the conversation's folder (#3255), only to a plugin
+	// that declared `capabilities.conversationFolders`.
+	OpFilesFolder = "files.folder"
+)
+
+// OpStatusReport is the plugin's statement that its harness instance can, or
+// cannot, answer (#3255). Served by the surface itself.
+const OpStatusReport = "status.report"
+
+// The closed reasons a `status.report {ready: false}` carries (#3255): what is
+// wrong with the INSTANCE, never with one turn, and none names a harness.
+const (
+	StatusSignInRequired         = "sign_in_required"
+	StatusMachinePolicy          = "machine_policy"
+	StatusModeRefused            = "mode_refused"
+	StatusConfinementUnavailable = "confinement_unavailable"
+	StatusDrift                  = "drift"
 )
 
 // Op payload directions.

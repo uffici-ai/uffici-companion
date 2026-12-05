@@ -24,6 +24,8 @@ func (e *Engine) Handlers() map[string]surface.CallHandler {
 	return map[string]surface.CallHandler{
 		wire.OpFilesDownload: e.serveDownload,
 		wire.OpFilesUpload:   e.serveUpload,
+		// Served always; answered `unknown_op` unless the plugin asked (#3255).
+		wire.OpFilesFolder: e.serveFolder,
 	}
 }
 

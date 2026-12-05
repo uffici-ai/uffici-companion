@@ -102,3 +102,12 @@ func mintToken(home, path string) (string, error) {
 	}
 	return token, nil
 }
+
+// wireTokenFile is the token file a plugin process is handed, or "" when the
+// token was supplied from outside and so exists in no file (#3254).
+func wireTokenFile(config Config) string {
+	if config.Token != "" {
+		return ""
+	}
+	return filepath.Join(config.Home, TokenFile)
+}

@@ -46,8 +46,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "setup" {
 		return setupCommand(args[1:], stdout, stderr)
 	}
-	// `update` is `upgrade` by the name harnesses use for it (`hermes update`,
-	// `claude update`, #2688).
+	if len(args) > 0 && args[0] == "sign-in" {
+		return signInCommand(args[1:], stdout, stderr)
+	}
+	// `update` is `upgrade` by the name harnesses use for their own (#2688).
 	if len(args) > 0 && (args[0] == "upgrade" || args[0] == "update") {
 		return upgradeCommand(args[1:], stdout, stderr)
 	}
@@ -65,6 +67,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// container is longer than 15s. A CI runner that gives the harness four
 	// minutes needs to say so here too, or the companion gives up first and the
 	// failure reads as "the harness never attached" when it was simply slow.
+	fixturePluginLog := flags.String("fixture-plugin-log", "", "with --fixture: append every plugin line the plugin pushes, after redaction, to this file")
 	attachWait := flags.Duration("attach-wait", runner.AttachWait,
 		"how long --once waits for a plugin whose harness is ready")
 	gatewayURL := flags.String("gateway-url", "", "the agents gateway's https origin (default $UFFICI_GATEWAY_URL, then the one uffici setup recorded, then "+setup.DefaultGatewayURL+")")
@@ -80,7 +83,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// or unknown command would otherwise start the daemon in the foreground
 	// (#2688).
 	if flags.NArg() > 0 {
-		_, _ = fmt.Fprintf(stderr, "uffici: unknown command %q — the commands are run, setup, pair, doctor and upgrade (or update)\n", flags.Arg(0))
+		_, _ = fmt.Fprintf(stderr, "uffici: unknown command %q — the commands are run, setup, pair, sign-in, doctor and upgrade (or update)\n", flags.Arg(0))
 		return app.ExitConfig
 	}
 
@@ -92,7 +95,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	config := app.Config{
 		Home: *home, FixturePath: *fixturePath, Once: *once,
 		SocketPath: *socket, TCPAddr: *tcp, Version: build.Version(),
-		AttachWait: *attachWait,
+		AttachWait: *attachWait, FixturePluginLog: *fixturePluginLog,
 	}
 	// 🔴 An explicit --tcp picks the TCP transport; otherwise the socket is the
 	// default. Silently serving loopback TCP when someone asked for a socket
@@ -137,7 +140,7 @@ func pair(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("uffici pair", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	home := flags.String("home", "", "the companion's home directory (default $UFFICI_HOME or ~/.uffici)")
-	harness := flags.String("harness", "unknown", "the harness this companion will serve, as the admin sees it (e.g. hermes)")
+	harness := flags.String("harness", "unknown", "the harness this companion will serve, as the admin sees it: the kind your portal's install line names")
 	harnessVersion := flags.String("harness-version", "unknown", "that harness's version")
 	yes := flags.Bool("yes", false, "install the key without asking which agent and org it is for")
 	codeFlag := flags.String("code", "", "a pairing code from the portal (XXXX-XXXX) — pairs with no approval and no question")
@@ -316,7 +319,7 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("uffici setup", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	home := flags.String("home", "", "the companion's home directory (default $UFFICI_HOME or ~/.uffici)")
-	harness := flags.String("harness", "", "the harness to install the plugin for (e.g. hermes); empty installs no plugin")
+	harness := flags.String("harness", "", "the harness kind to install the plugin for — the kind your portal's install line names; empty installs no plugin")
 	harnessVersion := flags.String("harness-version", "unknown", "that harness's version, as the admin sees it when approving the pairing")
 	harnessHome := flags.String("harness-home", "", "the harness's home directory (default: the manifest's variable, then its default)")
 	gatewayURL := flags.String("gateway-url", "", "the agents gateway's https origin (default $UFFICI_GATEWAY_URL, then the one recorded here, then "+setup.DefaultGatewayURL+")")
@@ -331,7 +334,17 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 	harnessLogLevel := flags.String("harness-log-level", "", "the lowest level of the harness's own lines that may leave this machine: debug, info, warn or error (default: as the last setup left it, else warn)")
 	restart := flags.Bool("restart-harness", false, "restart the harness once its plugin is installed, without asking (only where it runs as its own service)")
 	noRestart := flags.Bool("no-restart-harness", false, "never restart the harness; say how to instead")
+	plugin := flags.String("plugin", "", "the plugin to install, a program of its own the companion starts and supervises: its release is uffici's plugin repository of that name; needs --harness")
+	pluginDir := flags.String("plugin-dir", "", "a development build only: set the plugin up from this unpacked folder, with no download and no signature")
 	if err := flags.Parse(args); err != nil {
+		return setup.ExitConfig
+	}
+	if *plugin != "" && !harnessName.MatchString(*plugin) {
+		_, _ = fmt.Fprintf(stderr, "uffici setup: %q is not a plugin name (lowercase letters, digits and dashes)\n", *plugin)
+		return setup.ExitConfig
+	}
+	if *pluginDir != "" && build.Version() != build.DevVersion {
+		_, _ = fmt.Fprintln(stderr, "uffici setup: --plugin-dir sets a plugin up from a local folder, which only a development build of the companion does; this is a release build")
 		return setup.ExitConfig
 	}
 	if !oneOf(*logShipping, "", "on", "off") {
@@ -363,7 +376,7 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if *harness != "" && !harnessName.MatchString(*harness) {
-		_, _ = fmt.Fprintf(stderr, "uffici setup: %q is not a harness name (lowercase letters, digits and dashes, like hermes)\n", *harness)
+		_, _ = fmt.Fprintf(stderr, "uffici setup: %q is not a harness name (lowercase letters, digits and dashes: the kind your portal's install line names)\n", *harness)
 		return setup.ExitConfig
 	}
 	if runtime.GOOS == "windows" {
@@ -429,8 +442,14 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 		logs.Shipping = setup.NonEmpty(logs.Shipping, previous.LogShipping)
 		logs.HarnessLevel = setup.NonEmpty(logs.HarnessLevel, previous.HarnessLogLevel)
 	}
+	defaultHome := filepath.Join(userHome, ".uffici")
 	return setup.Run(ctx, setup.Options{
 		Logs:           logs,
+		Plugin:         *plugin,
+		PluginDir:      *pluginDir,
+		DevBuild:       build.Version() == build.DevVersion,
+		SignInTerminal: openTerminal(),
+		DefaultHome:    defaultHome,
 		Harness:        *harness,
 		HarnessVersion: *harnessVersion,
 		HarnessHome:    *harnessHome,
@@ -668,6 +687,53 @@ func releaseSignatures(home string, getenv func(string) string, out io.Writer) (
 // setupAwaitCompanion is how long setup's doctor waits for the service it just
 // restarted to answer on the wire.
 const setupAwaitCompanion = 10 * time.Second
+
+// signInCommand is `uffici sign-in` (#3254 requirement 42): the recorded
+// plugin's sign-in step, attached to the person's terminal, for a sign-in
+// skipped at setup or expired since; `--print-command` prints the commands the
+// plugin declares and runs nothing.
+func signInCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("uffici sign-in", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	home := flags.String("home", "", "the companion's home directory (default $UFFICI_HOME or ~/.uffici)")
+	printCommand := flags.Bool("print-command", false, "print the commands this plugin declares for signing in by hand, and run nothing")
+	if err := flags.Parse(args); err != nil {
+		return setup.ExitConfig
+	}
+	if flags.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "uffici sign-in: unexpected argument %q\n", flags.Arg(0))
+		return setup.ExitConfig
+	}
+	resolved, err := app.LoadConfig(os.Getenv, app.Config{Home: *home, Version: build.Version()})
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "uffici sign-in: %v\n", err)
+		return setup.ExitConfig
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	var terminal *setup.Terminal
+	if !*printCommand {
+		terminal = openTerminal()
+	}
+	if terminal != nil {
+		defer func() { _ = terminal.In.Close() }()
+	}
+	return setup.SignIn(ctx, setup.SignInOptions{
+		CompanionHome: resolved.Home, PrintCommand: *printCommand, Terminal: terminal,
+		Env: os.Getenv, GOOS: runtime.GOOS,
+	}, stdout)
+}
+
+// openTerminal opens this process's terminal for a step attached to it — the
+// person types into the plugin's step, never into the companion — or nil when
+// there is none.
+func openTerminal() *setup.Terminal {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return nil
+	}
+	return &setup.Terminal{In: tty, Out: tty}
+}
 
 // harnessName is what --harness may be: it becomes a repository name.
 var harnessName = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)

@@ -13,8 +13,10 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
 	wstransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/websocket"
+	"github.com/uffici-ai/uffici-companion/internal/surface"
 	"github.com/uffici-ai/uffici-companion/internal/textsafe"
 	"github.com/uffici-ai/uffici-companion/internal/transfer"
+	wirepkg "github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
 // doctorTimeout bounds the whole probe.
@@ -108,7 +110,17 @@ func DoctorWith(ctx context.Context, config Config, out io.Writer, options Docto
 	_, _ = fmt.Fprintln(out, "uffici doctor")
 	say("agents host", config.GatewayURL)
 	say("workspace", describeWorkspace(config))
+	pluginOK := reportPluginProcess(ctx, config, out, say)
+	code := doctorDoorbell(ctx, config, options, say)
+	if code == ExitOK && !pluginOK {
+		return ExitMiss
+	}
+	return code
+}
 
+// doctorDoorbell is the doctor's release line and its doorbell: the running
+// companion's report, else a probe of its own.
+func doctorDoorbell(ctx context.Context, config Config, options DoctorOptions, say func(label, value string)) int {
 	if options.Release != nil {
 		releaseCtx, cancelRelease := context.WithTimeout(ctx, releaseLineTimeout)
 		say("release", options.Release(releaseCtx))
@@ -210,6 +222,13 @@ func reportRunning(ctx context.Context, config Config, health wstransport.Health
 			say("drift", line)
 		}
 	}
+	// 🔴 The plugin's own word that its instance cannot answer (#3255): its rings
+	// are held and expire as missed requests, so the report is a failure.
+	notReady := false
+	if status, err := surface.ReadPluginStatus(filepath.Join(config.Home, surface.StateDir)); err == nil && status.Reported && !status.Ready {
+		say("instance", describePluginStatus(status.Reason))
+		notReady = true
+	}
 	if logs := health.Logs; logs != nil {
 		say("log lines", describeLogs(*logs))
 	}
@@ -217,6 +236,9 @@ func reportRunning(ctx context.Context, config Config, health wstransport.Health
 	case wstransport.DoorbellConnected:
 		say("doorbell", fmt.Sprintf("connected (connection %s)", health.ConnectionID))
 		say("tools", describeTools(health.Tools))
+		if notReady {
+			return ExitMiss
+		}
 		return ExitOK
 	case wstransport.DoorbellReconnecting:
 		say("doorbell", "not connected — the running companion is still trying; its log says why")
@@ -347,4 +369,24 @@ func describeHarness(harness *wstransport.HealthHarness) string {
 		return name + " — NOT supported by this plugin, which supports " + supports +
 			"; it may misbehave without an error. uffici upgrade brings a newer plugin, or run a harness in that range"
 	}
+}
+
+// pluginStatusSentences is the doctor's one fixed sentence per `status.report`
+// code (#3255): what is wrong with the instance, never with one turn.
+var pluginStatusSentences = map[string]string{
+	wirepkg.StatusSignInRequired:         "the harness is not signed in, or its sign-in expired — run uffici sign-in",
+	wirepkg.StatusMachinePolicy:          "a policy on this machine overrides the harness's configuration — ask whoever manages the machine",
+	wirepkg.StatusModeRefused:            "the harness is not running in the mode the plugin set — restart the harness",
+	wirepkg.StatusConfinementUnavailable: "the harness's confinement cannot start on this machine",
+	wirepkg.StatusDrift:                  "the harness is no longer as the plugin configured it — restart the harness; the plugin's log says what changed",
+}
+
+// describePluginStatus is the doctor's line for a plugin that reported its
+// instance cannot answer: the code and its sentence.
+func describePluginStatus(reason string) string {
+	sentence, known := pluginStatusSentences[reason]
+	if !known {
+		sentence = "the plugin's log says why"
+	}
+	return "not ready (" + reason + "): " + sentence + "; its requests are held and missed until it is"
 }
