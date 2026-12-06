@@ -455,6 +455,10 @@ func (r *Runner) ring(index int, step fixture.Step) string {
 	if err != nil {
 		return err.Error()
 	}
+	cause, err := r.host.CauseOf(step.Conversation, step.CauseEntry)
+	if err != nil {
+		return err.Error()
+	}
 	requestID := fmt.Sprintf("req_%d", index)
 	r.ringMu.Lock()
 	r.lastRing = requestID
@@ -466,7 +470,7 @@ func (r *Runner) ring(index int, step fixture.Step) string {
 		RequestID:      requestID,
 		ConversationID: conversation.ID,
 		Reason:         step.Reason,
-		Cause:          contracts.Cause{EntryID: step.CauseEntry},
+		Cause:          cause,
 		Deadline:       deadline,
 		SinceCursor:    since,
 		ThroughCursor:  step.ThroughCursor,

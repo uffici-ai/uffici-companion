@@ -480,6 +480,13 @@ func (h *Host) Acks() []string {
 // OffsetOf reports a conversation's committed offset by script name.
 func (h *Host) OffsetOf(name string) (string, error) { return h.store.offsetOf(name) }
 
+// CauseOf is the cause a ring on the named conversation carries for entryID —
+// the entry and its author's type and id, as the platform's ring names them
+// (#3461: a brief whose cause has no author is outside the wire's schema).
+func (h *Host) CauseOf(name, entryID string) (contracts.Cause, error) {
+	return h.store.causeOf(name, entryID)
+}
+
 // ReadCounts reports how many delta and opener reads the host served.
 //
 // 🔴 The opener count is how `expectNoOpener` is proven: reading an opener on a

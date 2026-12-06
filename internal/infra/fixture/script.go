@@ -410,7 +410,10 @@ func (s *Script) Validate() error {
 			if step.Reason == "" {
 				return fmt.Errorf("fixture: step %d rings with no reason", i)
 			}
-			if step.CauseEntry != "" && !conversation.hasEntry(step.CauseEntry) &&
+			if step.CauseEntry == "" {
+				return fmt.Errorf("fixture: step %d rings with no cause entry", i)
+			}
+			if !conversation.hasEntry(step.CauseEntry) &&
 				!appended[step.Conversation][step.CauseEntry] {
 				return fmt.Errorf("fixture: step %d names cause entry %q, which is neither in conversation %q nor appended by an earlier step", i, step.CauseEntry, step.Conversation)
 			}

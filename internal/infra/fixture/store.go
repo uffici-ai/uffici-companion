@@ -274,6 +274,26 @@ func (s *store) offsetOf(name string) (string, error) {
 	return state.offset, nil
 }
 
+// causeOf is the cause a ring carries for entryID: the entry and who wrote it,
+// by type and id, as the gateway's ring names it. An entry the conversation does
+// not hold yet answers the id alone.
+func (s *store) causeOf(name, entryID string) (contracts.Cause, error) {
+	state, err := s.conversationByName(name)
+	if err != nil {
+		return contracts.Cause{}, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, entry := range state.entries {
+		if entry.ID == entryID {
+			return contracts.Cause{EntryID: entryID, AuthorType: entry.Author.Type, AuthorID: entry.Author.ID}, nil
+		}
+	}
+	// A cause the conversation does not hold would ring a brief outside the wire's
+	// schema; the script's check refuses it, so reaching here is a fixture defect.
+	return contracts.Cause{}, fmt.Errorf("fixture: conversation %q holds no cause entry %q", name, entryID)
+}
+
 // counts reports how many reads the host served, for the terminal tally.
 func (s *store) counts() (readSince, readOpener int) {
 	s.mu.RLock()

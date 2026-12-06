@@ -674,3 +674,25 @@ func TestTheHostReRunsARecordedCallInItsConversation(t *testing.T) {
 		t.Fatalf("ToolCalls = %+v", calls)
 	}
 }
+
+// #3461: a ring's cause names the entry's author; an entry not held yet, the id alone.
+func TestCauseOfNamesTheEntrysAuthor(t *testing.T) {
+	host := newTestHost(t)
+	got, err := host.CauseOf("invoices", "e1")
+	if err != nil {
+		t.Fatalf("CauseOf: %v", err)
+	}
+	if got.EntryID != "e1" || got.AuthorID != "m1" || got.AuthorType == "" {
+		t.Fatalf("cause = %+v", got)
+	}
+	// A cause the conversation does not hold, or none at all, is refused: a ring
+	// carrying it would be outside the wire's schema.
+	for _, missing := range []string{"e9", ""} {
+		if got, err := host.CauseOf("invoices", missing); err == nil {
+			t.Fatalf("cause %q not held answered %+v", missing, got)
+		}
+	}
+	if _, err := host.CauseOf("nowhere", "e1"); err == nil {
+		t.Fatal("an unknown conversation answered a cause")
+	}
+}

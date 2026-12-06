@@ -76,7 +76,7 @@ Keyed by a name the steps use; `id` is what travels the wire.
 
 | Step | What it does |
 |---|---|
-| `ring` | Opens a request: `conversation`, `reason`, `causeEntry`, `throughCursor`, `deadlineMs`, `resetSession` |
+| `ring` | Opens a request: `conversation`, `reason`, `causeEntry` (required, an entry the conversation holds by then), `throughCursor`, `deadlineMs`, `resetSession` |
 | `appendEntries` | Adds entries mid-run — a message arriving while the agent answers |
 | `expectAck` | Waits for an ack on the current request: `outcome`, `session`, `withinMs` |
 | `expectOpener` / `expectNoOpener` | Whether **this** request earned an opener |

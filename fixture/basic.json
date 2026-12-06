@@ -2,7 +2,7 @@
   "v": 1,
   "conversations": {
     "invoices": {
-      "id": "conv_invoices",
+      "id": "0b8e3c1a-5d2f-4c6e-9a7b-1f2e3d4c5b6a",
       "offset": "c0002",
       "entries": [
         {
@@ -48,7 +48,7 @@
       ]
     },
     "onboarding": {
-      "id": "conv_onboarding",
+      "id": "7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
       "offset": "c0001",
       "entries": [
         {
