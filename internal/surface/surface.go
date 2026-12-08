@@ -39,6 +39,11 @@ type Surface struct {
 	// plugin process it started came up.
 	onHello func()
 
+	// inflight counts every call taken off the wire whose handler has not yet
+	// returned (#3468), so a fixture run can wait for them before it closes
+	// what they write to.
+	inflight callTracker
+
 	// handlers tracks the live connection handlers, so Shutdown can wait for a
 	// close frame to be written before the caller tears the listener down.
 	handlers sync.WaitGroup

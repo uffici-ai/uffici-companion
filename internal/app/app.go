@@ -131,6 +131,12 @@ type Config struct {
 	// Env is the environment the plugin process's pass-through names are read
 	// from (#3254 requirement 11); LoadConfig sets it.
 	Env Env
+
+	// beforeLogsPush and afterScript are test seams (#3468), never set outside
+	// this package's tests: they force a `logs.push` handler to run after the
+	// fixture script has finished, the interleaving that dropped a line.
+	beforeLogsPush func()
+	afterScript    func()
 }
 
 // Env is the environment, injected so tests need no process state.
@@ -497,6 +503,13 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 	}
 	defer func() { _ = pluginLog.Close() }()
 	pushes.Tap = pluginLog.Write
+	logsPush := pushes.Handle
+	if config.beforeLogsPush != nil {
+		logsPush = func(ctx context.Context, payload json.RawMessage) (json.RawMessage, error) {
+			config.beforeLogsPush()
+			return pushes.Handle(ctx, payload)
+		}
+	}
 	// The plugin process this home's record names (#3254), told of every hello.
 	var supervisor atomic.Pointer[pluginrun.Supervisor]
 	wire, err = surface.New(listener, manager, surface.Options{
@@ -504,7 +517,7 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 		// The plugin's last status report, kept for `uffici doctor` (#3255).
 		StateDir: filepath.Join(config.Home, surface.StateDir),
 		Calls: callHandlers(map[string]surface.CallHandler{
-			wireOpLogsPush:      pushes.Handle,
+			wireOpLogsPush:      logsPush,
 			wirepkg.OpToolsList: toolCalls.List,
 			wirepkg.OpToolsCall: toolCalls.Call,
 			// A re-run of a recorded call (#2454): served beside the tool ops, so the
@@ -622,6 +635,21 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 		return ExitConfig, err
 	}
 	report(logger, result)
+	if config.afterScript != nil {
+		config.afterScript()
+	}
+	// 🔴 Every call the plugin sent before the frame that finished the script is
+	// answered off the read loop and may not have run yet (#3468): wait for them
+	// before the plugin log closes and the canaries go in, or an accepted
+	// `logs.push` is dropped from the log and its in-flight flag answers a
+	// canary `busy`. Bounded; a drain that times out fails the run.
+	// A call the plugin sends after this point is refused, never raced.
+	drainCtx, cancelDrain := context.WithTimeout(context.WithoutCancel(serveCtx), callDrainTimeout)
+	drainErr := wire.DrainCalls(drainCtx)
+	cancelDrain()
+	if drainErr != nil {
+		logger.Warn("a plugin call was still running when the fixture run ended", slog.String("event", "fixture.calls_unfinished"))
+	}
 	// The lines this run shipped (#2267). Canaries first — the wire token through
 	// every source's own capture path, so "no line carries the token" is a claim
 	// about redaction and not about a run that never tried — then the shipper is
@@ -636,11 +664,21 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 		logger.Error("the fixture's plugin log could not be written", slog.String("event", "fixture.plugin_log_failed"), slog.String("path", config.FixturePluginLog))
 		return ExitMiss, nil
 	}
+	if drainErr != nil {
+		// The plugin log may have closed under a live handler: the run cannot
+		// vouch for what it holds.
+		return ExitMiss, nil
+	}
 	if !result.OK() {
 		return ExitMiss, nil
 	}
 	return ExitOK, nil
 }
+
+// callDrainTimeout bounds how long a fixture run's end waits for calls the
+// plugin already sent (#3468).
+// A var only so this package's tests can shorten it.
+var callDrainTimeout = 10 * time.Second
 
 // wireOpLogsPush is the local wire's log op, named once here for the call map.
 const wireOpLogsPush = wirepkg.OpLogsPush

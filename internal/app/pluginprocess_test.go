@@ -155,6 +155,65 @@ func TestThePluginLogFlagNeedsAFixture(t *testing.T) {
 // 🔴 #3254 requirement 44: an --once run with --fixture-plugin-log leaves every
 // plugin line the plugin pushed, redacted, and nothing else.
 func TestAFixtureRunWritesThePluginsPushedLines(t *testing.T) {
+	runFixturePush(t, func(*Config) {})
+}
+
+// A call still running when the drain's bound passes fails the run (#3468):
+// the plugin log may have closed under it, so the run cannot vouch for it.
+func TestAFixtureRunWhoseDrainTimesOutFails(t *testing.T) {
+	saved := callDrainTimeout
+	callDrainTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { callDrainTimeout = saved })
+	scriptDone := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	code := runFixturePushCode(t, func(config *Config) {
+		config.afterScript = func() { close(scriptDone) }
+		config.beforeLogsPush = func() { <-release }
+	})
+	if code != ExitMiss {
+		t.Fatalf("a drain past its bound exited %d, want %d", code, ExitMiss)
+	}
+	<-scriptDone
+}
+
+// A push the plugin sent BEFORE the post that finished the script is written
+// even when its handler runs after the script ended (#3468): the handler is
+// held until the script has returned, the interleaving CI met, and the run's
+// end must wait for it rather than close the plugin log under it.
+func TestAFixtureRunWaitsForAPushTheScriptOutran(t *testing.T) {
+	scriptDone := make(chan struct{})
+	held := make(chan struct{}, 1)
+	runFixturePush(t, func(config *Config) {
+		config.afterScript = func() { close(scriptDone) }
+		config.beforeLogsPush = func() {
+			held <- struct{}{}
+			select {
+			case <-scriptDone:
+			case <-time.After(20 * time.Second):
+			}
+		}
+	})
+	select {
+	case <-held:
+	default:
+		t.Fatal("the push handler never ran, so nothing was held")
+	}
+}
+
+// runFixturePush runs a fixture to the end with one plugin `logs.push` sent
+// before the plugin answers anything, and checks the plugin log holds its line.
+func runFixturePush(t *testing.T, tweak func(*Config)) {
+	t.Helper()
+	if code := runFixturePushCode(t, tweak); code != ExitOK {
+		t.Fatalf("exited %d", code)
+	}
+}
+
+// runFixturePushCode is runFixturePush's run: it returns the exit code, and
+// checks the plugin log only when the run exited ExitOK.
+func runFixturePushCode(t *testing.T, tweak func(*Config)) int {
+	t.Helper()
 	home := shortHome(t)
 	token, err := EnsureToken(home, "")
 	if err != nil {
@@ -166,12 +225,14 @@ func TestAFixtureRunWritesThePluginsPushedLines(t *testing.T) {
 	defer cancel()
 	logSink := &syncBuffer{}
 	done := make(chan int, 1)
+	config := Config{
+		Home: home, FixturePath: fixturePath(t), Once: true, FixturePluginLog: logPath,
+		Transport: contracts.TransportSocket, SocketPath: socket,
+		AgentsHost: registry.KindFixture, Version: "test", LogShipping: true, HarnessLogLevel: "warn",
+	}
+	tweak(&config)
 	go func() {
-		code, _ := Run(ctx, Config{
-			Home: home, FixturePath: fixturePath(t), Once: true, FixturePluginLog: logPath,
-			Transport: contracts.TransportSocket, SocketPath: socket,
-			AgentsHost: registry.KindFixture, Version: "test", LogShipping: true, HarnessLogLevel: "warn",
-		}, logSink)
+		code, _ := Run(ctx, config, logSink)
 		done <- code
 	}()
 	plugin := dialPlugin(t, socket, token)
@@ -186,7 +247,8 @@ func TestAFixtureRunWritesThePluginsPushedLines(t *testing.T) {
 	select {
 	case code := <-done:
 		if code != ExitOK {
-			t.Fatalf("exited %d\n%s", code, logSink.misses())
+			t.Logf("exited %d\n%s", code, logSink.misses())
+			return code
 		}
 	case <-ctx.Done():
 		t.Fatal("the run never finished")
@@ -206,6 +268,7 @@ func TestAFixtureRunWritesThePluginsPushedLines(t *testing.T) {
 	if entry["source"] != "plugin" || entry["logger"] != "kit" || strings.Contains(lines[0], token) || !strings.Contains(entry["message"].(string), "said ") {
 		t.Errorf("the plugin log's line: %s", lines[0])
 	}
+	return ExitOK
 }
 
 func TestTheDoctorDescribesThePluginProcess(t *testing.T) {
