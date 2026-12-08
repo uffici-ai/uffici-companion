@@ -185,6 +185,18 @@ func (e notFoundError) Error() string { return string(e) }
 // Is makes a missing asset errNoSuchAsset.
 func (e notFoundError) Is(target error) bool { return target == errNoSuchAsset }
 
+// errAssetNotListed is a release, read and verified, whose checksum list does
+// not name the asset: the release leaves it out (#3254 requirement 40).
+var errAssetNotListed = errors.New("the release does not list the asset")
+
+// unlistedError is errAssetNotListed under its sentence.
+type unlistedError string
+
+func (e unlistedError) Error() string { return string(e) }
+
+// Is makes an unlisted asset errAssetNotListed.
+func (e unlistedError) Is(target error) bool { return target == errAssetNotListed }
+
 // noAssetsYet is the sentence for a named release whose assets are missing.
 func noAssetsYet(version string) string {
 	return fmt.Sprintf("release v%s has no assets yet — a release's files are published a few minutes after it is tagged; try again in a few minutes", version)
@@ -243,7 +255,7 @@ func secureOrigin(origin string) bool {
 		return true
 	}
 	// 🔴 The HOST, compared exactly: a prefix match admitted
-	// `http://localhost.example` and `http://127.0.0.1.nip.io`, which would carry
+	// `http://localhost.attacker.test` and `http://127.0.0.1.nip.io`, which would carry
 	// the token in the clear to whoever answers them.
 	switch parsed.Hostname() {
 	case "127.0.0.1", "localhost", "::1":
@@ -306,7 +318,7 @@ func (r Release) FetchSigned(ctx context.Context, asset string) ([]byte, string,
 	}
 	wantSum, ok := expected[asset]
 	if !ok {
-		return nil, "", fmt.Errorf("%s of %s does not list %s — refusing an asset the release did not vouch for", ChecksumsFile, r.Describe(), asset)
+		return nil, "", unlistedError(fmt.Sprintf("%s of %s does not list %s — refusing an asset the release did not vouch for", ChecksumsFile, r.Describe(), asset))
 	}
 	body, err := r.Fetch(ctx, asset)
 	if err != nil {

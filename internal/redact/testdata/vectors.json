@@ -65,6 +65,16 @@
     "expected": "clone with [redacted:api-key] please"
   },
   {
+    "name": "github-token-stateless",
+    "input": "push with ghs_1234567_AbCdEf.GhIjKl-MnOpQr_StUvWx.YzAbCd-EfGh ok",
+    "expected": "push with [redacted:api-key] ok"
+  },
+  {
+    "name": "github-token-stateless-jwt",
+    "input": "push with ghs_1234567_eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlX3NpZw- ok",
+    "expected": "push with ghs_1234567_[redacted:jwt] ok"
+  },
+  {
     "name": "aws-access-key",
     "input": "aws AKIAIOSFODNN7EXAMPLE rejected",
     "expected": "aws [redacted:api-key] rejected"

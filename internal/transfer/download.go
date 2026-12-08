@@ -45,17 +45,21 @@ func (e *Engine) Download(ctx context.Context, requestID string, target Download
 // is answered from disk with no grant — a redelivered brief does not record a
 // second call. A Files path is always fetched: it may have changed.
 func (e *Engine) download(ctx context.Context, requestID string, target DownloadTarget, limit int64) (Downloaded, error) {
-	conversationID, known := e.host.ConversationOf(requestID)
-	if !known {
-		return Downloaded{}, contracts.ErrUnknownRequest
+	conversationID, in, err := e.scopeOf(requestID)
+	if err != nil {
+		return Downloaded{}, err
 	}
-	var dest string
+	var dest, dir string
 	ask := contracts.TransferAsk{Op: contracts.TransferDownload}
 	if target.AttachmentID != "" {
-		if !attachmentIDPattern.MatchString(target.AttachmentID) || !safeSegment.MatchString(conversationID) {
+		if !attachmentIDPattern.MatchString(target.AttachmentID) {
 			return Downloaded{}, &FenceError{Reason: FenceInvalid}
 		}
-		if found, ok := e.downloadedAttachment(conversationID, target.AttachmentID); ok {
+		// The one builder of a conversation's path, with folders or without.
+		if dir, err = conversationDir(conversationID); err != nil {
+			return Downloaded{}, err
+		}
+		if found, ok := e.downloadedAttachment(in, dir, target.AttachmentID); ok {
 			if limit != noLimit && found.Size > limit {
 				return Downloaded{}, fail(ClassOverBudget, nil)
 			}
@@ -65,7 +69,8 @@ func (e *Engine) download(ctx context.Context, requestID string, target Download
 	} else {
 		// 🔴 Joined as a string and fenced as written: path.Join would CLEAN a
 		// `..` away before the fence could refuse it.
-		resolved, err := e.ws.Resolve(FilesDir + "/" + strings.TrimLeft(target.Path, "/"))
+		// With folders, under the conversation's own `files/`, never the shared one.
+		resolved, err := e.resolveIn(in, FilesDir+"/"+strings.TrimLeft(target.Path, "/"))
 		if err != nil {
 			return Downloaded{}, err
 		}
@@ -85,7 +90,10 @@ func (e *Engine) download(ctx context.Context, requestID string, target Download
 	}
 	if dest == "" {
 		name := target.AttachmentID + "-" + localName(grant.File.Name)
-		resolved, err := e.ws.Resolve(ConversationsDir + "/" + conversationID + "/" + name)
+		if in.base == "" {
+			name = dir + "/" + name
+		}
+		resolved, err := e.resolveIn(in, name)
 		if err != nil {
 			return Downloaded{}, err
 		}
@@ -117,15 +125,14 @@ func (e *Engine) download(ctx context.Context, requestID string, target Download
 		contentType = cleanContentType(meta.ContentType)
 	}
 	e.logDownload(requestID, grant, grant.File.Size, "")
-	return Downloaded{LocalPath: e.ws.Rel(dest), Size: grant.File.Size, ContentType: contentType}, nil
+	return Downloaded{LocalPath: e.localPath(in, dest), Size: grant.File.Size, ContentType: contentType}, nil
 }
 
 // downloadedAttachment finds an attachment already in the workspace —
 // `<attachmentId>-<name>` in its conversation's directory. 🔴 Matched EXACTLY:
 // an attachment id carries no `-` (attachmentIDPattern), so the first `-` in a
 // name ends the id, and attachment `7.1` never answers for `7.1-…` of another.
-func (e *Engine) downloadedAttachment(conversationID, attachmentID string) (Downloaded, bool) {
-	dir := ConversationsDir + "/" + conversationID
+func (e *Engine) downloadedAttachment(in scope, dir, attachmentID string) (Downloaded, bool) {
 	if _, err := e.ws.Resolve(dir); err != nil {
 		return Downloaded{}, false
 	}
@@ -148,7 +155,11 @@ func (e *Engine) downloadedAttachment(conversationID, attachmentID string) (Down
 		if sniffErr != nil {
 			continue
 		}
-		return Downloaded{LocalPath: rel, Size: info.Size(), ContentType: contentType}, true
+		local := rel
+		if in.base != "" {
+			local = entry.Name()
+		}
+		return Downloaded{LocalPath: local, Size: info.Size(), ContentType: contentType}, true
 	}
 	return Downloaded{}, false
 }

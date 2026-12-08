@@ -146,6 +146,29 @@ func TestAWholeScriptPasses(t *testing.T) {
 	}
 }
 
+// #3461: a scripted ring names its cause's author, as the platform's ring does —
+// the wire's brief requires `cause.authorId`, and a plugin that checks the schema
+// refuses a brief without one.
+func TestARingNamesItsCausesAuthor(t *testing.T) {
+	s := script([]fixture.Step{
+		{Step: "ring", Conversation: "invoices", Reason: "mentioned", CauseEntry: "e2", ThroughCursor: "c0002"},
+		{Step: "expectClose", Outcome: "answered", WithinMs: 1000},
+	}, fixture.Assertions{RingsDelivered: 1, Posts: 1})
+	plugin := &autoPlugin{session: requests.SessionFresh, answer: "done"}
+	r := newRig(t, s, plugin)
+	if _, err := r.runner.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	briefs := plugin.seen()
+	if len(briefs) == 0 {
+		t.Fatal("no brief reached the plugin")
+	}
+	cause := briefs[0].Cause
+	if cause.EntryID != "e2" || cause.AuthorID != "m1" || cause.AuthorType == "" {
+		t.Fatalf("cause = %+v, want entry e2 by its author m1, typed", cause)
+	}
+}
+
 // 🔴 THE FLOOR. A script that rings nothing meets every expectation vacuously.
 // Without the second half of OK(), `--once` would exit 0 having proved only
 // that the daemon starts.

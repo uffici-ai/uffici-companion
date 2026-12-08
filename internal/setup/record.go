@@ -18,6 +18,9 @@ const RecordFile = "setup.json"
 // 🔴 Never a key, a pairing code or a token: it is read by a command that
 // prints what it found, and it outlives the run that wrote it.
 type Record struct {
+	// ManifestVersion 2 selects a plugin that is its own process (#3254
+	// requirement 17), read BEFORE Harness; absent is version 1, as before.
+	ManifestVersion int `json:"manifestVersion,omitempty"`
 	// Harness is the kind whose plugin was installed; empty when none was.
 	Harness string `json:"harness"`
 	// HarnessHome is the resolved harness home the plugin went into.
@@ -36,7 +39,41 @@ type Record struct {
 	// HarnessHome (#2673): the daemon's default when UFFICI_WORKSPACE is unset.
 	// Empty when the manifest names none.
 	Workspace string `json:"workspace,omitempty"`
+
+	// The version 2 plugin (#3254 requirement 17); none of these is written
+	// for version 1.
+	Plugin                  string         `json:"plugin,omitempty"`
+	PluginVersion           string         `json:"pluginVersion,omitempty"`
+	PluginSource            string         `json:"pluginSource,omitempty"`
+	PluginPath              string         `json:"pluginPath,omitempty"`
+	PreviousPluginPath      string         `json:"previousPluginPath,omitempty"`
+	PreviousPluginVersion   string         `json:"previousPluginVersion,omitempty"`
+	RolledBackPluginVersion string         `json:"rolledBackPluginVersion,omitempty"`
+	PendingUpgrade          bool           `json:"pendingUpgrade,omitempty"`
+	DataDir                 string         `json:"dataDir,omitempty"`
+	InstanceHome            string         `json:"instanceHome,omitempty"`
+	Requires                []RecordedTool `json:"requires,omitempty"`
+	RunStep                 *PluginStep    `json:"runStep,omitempty"`
+	SignInStep              *PluginStep    `json:"signInStep,omitempty"`
+	DoctorStep              *PluginStep    `json:"doctorStep,omitempty"`
+	SignInCommandHint       []string       `json:"signInCommandHint,omitempty"`
+	RefuseHomeUnder         []string       `json:"refuseHomeUnder,omitempty"`
+	NoticeConfirmed         string         `json:"noticeConfirmed,omitempty"`
+	// PluginFacts is present on a version 2 record only, so its two keys are
+	// written there — `denyRoots` as `[]` when the manifest has none — and
+	// never on a version 1 record.
+	*PluginFacts
 }
+
+// PluginFacts are what a version 2 manifest states that later issues read
+// (#3426, #3431): recorded as declared, read by nothing here.
+type PluginFacts struct {
+	ConfinesCommands bool     `json:"confinesCommands"`
+	DenyRoots        []string `json:"denyRoots"`
+}
+
+// IsPluginProcess reports whether the record holds a version 2 plugin.
+func (r Record) IsPluginProcess() bool { return r.ManifestVersion == 2 }
 
 // HarnessName is what a harness may be called: it becomes a repository name.
 var HarnessName = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
@@ -85,6 +122,25 @@ func ReadRecord(companionHome string) (Record, error) {
 	}
 	if record.Workspace != "" && !filepath.IsAbs(record.Workspace) {
 		return Record{}, fmt.Errorf("%s names a workspace that is not an absolute path", RecordFile)
+	}
+	if record.ManifestVersion != 0 && record.ManifestVersion != 2 {
+		return Record{}, fmt.Errorf("%s has manifestVersion %d, which this companion does not know — update the companion", RecordFile, record.ManifestVersion)
+	}
+	if record.IsPluginProcess() {
+		if !HarnessName.MatchString(record.Plugin) || record.Harness == "" {
+			return Record{}, fmt.Errorf("%s names no plugin and kind", RecordFile)
+		}
+		for _, path := range []string{record.PluginPath, record.DataDir, record.InstanceHome} {
+			if !filepath.IsAbs(path) {
+				return Record{}, fmt.Errorf("%s names a plugin directory that is not an absolute path", RecordFile)
+			}
+		}
+		if record.PluginSource != PluginSourceRelease && record.PluginSource != PluginSourceDir {
+			return Record{}, fmt.Errorf("%s names the plugin source %q", RecordFile, record.PluginSource)
+		}
+		if record.RunStep == nil || len(record.RunStep.Command) == 0 {
+			return Record{}, fmt.Errorf("%s holds no run step for its plugin", RecordFile)
+		}
 	}
 	return record, nil
 }

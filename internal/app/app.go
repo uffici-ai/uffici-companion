@@ -19,11 +19,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/uffici-ai/uffici-companion/internal/build"
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/infra/fixture"
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
@@ -31,11 +33,13 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/logship"
 	"github.com/uffici-ai/uffici-companion/internal/memoryops"
 	"github.com/uffici-ai/uffici-companion/internal/observe"
+	"github.com/uffici-ai/uffici-companion/internal/pluginrun"
 	"github.com/uffici-ai/uffici-companion/internal/redact"
 	"github.com/uffici-ai/uffici-companion/internal/registry"
 	"github.com/uffici-ai/uffici-companion/internal/requests"
 	"github.com/uffici-ai/uffici-companion/internal/runner"
 	"github.com/uffici-ai/uffici-companion/internal/setup"
+	"github.com/uffici-ai/uffici-companion/internal/statedir"
 	"github.com/uffici-ai/uffici-companion/internal/surface"
 	"github.com/uffici-ai/uffici-companion/internal/tools"
 	"github.com/uffici-ai/uffici-companion/internal/transfer"
@@ -120,6 +124,19 @@ type Config struct {
 	// PrefetchMaxBytes caps a brief's attachment prefetch
 	// (`UFFICI_PREFETCH_MAX_BYTES`); the plugin's ask can only lower it.
 	PrefetchMaxBytes int64
+	// FixturePluginLog is `--fixture-plugin-log` (#3254 requirement 44): with
+	// a fixture, every plugin entry a `logs.push` delivered, after redaction
+	// and clip, one JSON object per line. Refused without a fixture.
+	FixturePluginLog string
+	// Env is the environment the plugin process's pass-through names are read
+	// from (#3254 requirement 11); LoadConfig sets it.
+	Env Env
+
+	// beforeLogsPush and afterScript are test seams (#3468), never set outside
+	// this package's tests: they force a `logs.push` handler to run after the
+	// fixture script has finished, the interleaving that dropped a line.
+	beforeLogsPush func()
+	afterScript    func()
 }
 
 // Env is the environment, injected so tests need no process state.
@@ -159,6 +176,12 @@ func LoadConfig(env Env, flags Config) (Config, error) {
 		if err := loadGatewayConfig(env, &config); err != nil {
 			return config, err
 		}
+	}
+	if config.FixturePluginLog != "" && (kind != registry.KindFixture || config.FixturePath == "") {
+		return config, fmt.Errorf("--fixture-plugin-log is valid only with --fixture")
+	}
+	if config.Env == nil {
+		config.Env = env
 	}
 
 	if config.Token == "" {
@@ -401,6 +424,12 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 			return wire.PrefetchAsked()
 		}
 		return 0, false
+	}, func() bool {
+		// The plugin's ask for a folder per conversation (#3255).
+		if wire := served.Load(); wire != nil {
+			return wire.ConversationFoldersAsked()
+		}
+		return false
 	})
 	options := requests.Options{Observer: observer}
 	if files != nil {
@@ -468,16 +497,34 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 		return client
 	})
 	pushes := &logship.PushHandler{Shipper: shipper, Ring: logging.ring, Redactor: logging.redactor}
+	pluginLog, err := openPluginLog(config.FixturePluginLog)
+	if err != nil {
+		return ExitConfig, err
+	}
+	defer func() { _ = pluginLog.Close() }()
+	pushes.Tap = pluginLog.Write
+	logsPush := pushes.Handle
+	if config.beforeLogsPush != nil {
+		logsPush = func(ctx context.Context, payload json.RawMessage) (json.RawMessage, error) {
+			config.beforeLogsPush()
+			return pushes.Handle(ctx, payload)
+		}
+	}
+	// The plugin process this home's record names (#3254), told of every hello.
+	var supervisor atomic.Pointer[pluginrun.Supervisor]
 	wire, err = surface.New(listener, manager, surface.Options{
 		Token: token, Logger: logger, Version: config.Version, Workspace: workspace,
+		// The plugin's last status report, kept for `uffici doctor` (#3255).
+		StateDir: filepath.Join(config.Home, surface.StateDir),
 		Calls: callHandlers(map[string]surface.CallHandler{
-			wireOpLogsPush:      pushes.Handle,
+			wireOpLogsPush:      logsPush,
 			wirepkg.OpToolsList: toolCalls.List,
 			wirepkg.OpToolsCall: toolCalls.Call,
 			// A re-run of a recorded call (#2454): served beside the tool ops, so the
 			// hello advertises `rerun` with `tools`.
 			wirepkg.OpToolsRerun: toolCalls.Rerun,
 		}, (&memoryops.Handler{Host: host, Logger: logger.With("component", "memory")}).Handlers(), files.Handlers()),
+		OnHello: func() { supervisor.Load().Hello() },
 	})
 	if err != nil {
 		return ExitConfig, err
@@ -496,7 +543,25 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 	defer wire.Shutdown()
 	go func() { _ = wire.Serve(serveCtx) }()
 
+	// The plugin that is its own process (#3254 requirement 22), in every mode.
+	// Its stop is deferred after the wire's shutdown, so it runs BEFORE it: the
+	// plugin is stopped while the wire is still there for it to close its
+	// requests on, and the companion's own shutdown waits for its group.
+	running, err := pluginrun.Start(ctx, pluginrun.Options{
+		Home: config.Home, DevBuild: config.Version == build.DevVersion, Env: config.Env, GOOS: runtime.GOOS,
+		UID: os.Getuid(), WireSocket: wireAddress(config), WireTokenFile: wireTokenFile(config),
+		Logger: logger.With("component", "plugin-process"), Line: logging.pluginLine,
+	})
+	if err != nil {
+		logger.Warn("the plugin was not started", slog.String("event", "plugin.not_started"), slog.String("reason", "socket_dir"))
+	}
+	supervisor.Store(running)
+	defer running.Stop()
+
 	claim, err := host.OpenDoorbell(serveCtx, contracts.Handlers{
+		// Every step that must pass before a connection's first ring (#3254
+		// requirement 39), run by the host after each connect ticket.
+		BeforeRings: func(ctx context.Context) error { return runBeforeRings(ctx, beforeRings, logger) },
 		OnRing: func(ring contracts.Ring) {
 			// 🔴 Acknowledged on RECEIPT, before the harness has seen anything:
 			// the ack means "this daemon has it", not "the agent answered".
@@ -570,19 +635,50 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 		return ExitConfig, err
 	}
 	report(logger, result)
+	if config.afterScript != nil {
+		config.afterScript()
+	}
+	// 🔴 Every call the plugin sent before the frame that finished the script is
+	// answered off the read loop and may not have run yet (#3468): wait for them
+	// before the plugin log closes and the canaries go in, or an accepted
+	// `logs.push` is dropped from the log and its in-flight flag answers a
+	// canary `busy`. Bounded; a drain that times out fails the run.
+	// A call the plugin sends after this point is refused, never raced.
+	drainCtx, cancelDrain := context.WithTimeout(context.WithoutCancel(serveCtx), callDrainTimeout)
+	drainErr := wire.DrainCalls(drainCtx)
+	cancelDrain()
+	if drainErr != nil {
+		logger.Warn("a plugin call was still running when the fixture run ended", slog.String("event", "fixture.calls_unfinished"))
+	}
 	// The lines this run shipped (#2267). Canaries first — the wire token through
 	// every source's own capture path, so "no line carries the token" is a claim
 	// about redaction and not about a run that never tried — then the shipper is
 	// STOPPED and its shutdown flush drains the ring, so nothing races the count.
+	// The plugin log closes first: the canaries are not the plugin's lines.
+	pluginLogErr := pluginLog.Close()
 	injectRedactionCanaries(serveCtx, logging, pushes, token)
 	stopShipping()
 	<-shipperDone
 	reportLogs(logger, logReportOf(fixtureHost.Batches(), token, result.Restarts))
+	if pluginLogErr != nil {
+		logger.Error("the fixture's plugin log could not be written", slog.String("event", "fixture.plugin_log_failed"), slog.String("path", config.FixturePluginLog))
+		return ExitMiss, nil
+	}
+	if drainErr != nil {
+		// The plugin log may have closed under a live handler: the run cannot
+		// vouch for what it holds.
+		return ExitMiss, nil
+	}
 	if !result.OK() {
 		return ExitMiss, nil
 	}
 	return ExitOK, nil
 }
+
+// callDrainTimeout bounds how long a fixture run's end waits for calls the
+// plugin already sent (#3468).
+// A var only so this package's tests can shorten it.
+var callDrainTimeout = 10 * time.Second
 
 // wireOpLogsPush is the local wire's log op, named once here for the call map.
 const wireOpLogsPush = wirepkg.OpLogsPush
@@ -947,6 +1043,8 @@ func buildGatewayHost(config Config, logger *slog.Logger, harness func() (string
 		BaseURL: config.GatewayURL, Key: key, InstanceID: instanceID, Version: config.Version,
 		Harness: harness, Plugin: plugin, HTTPClient: httpClient, LogsHTTPClient: logsClient, FilesHTTPClient: filesClient,
 		Logger: logger.With(slog.String("component", "gateway")),
+		// The platform's feature list survives a restart with no network (#3420).
+		StateDir: statedir.Path(config.Home),
 	}})
 	if err != nil {
 		return nil, err
@@ -1008,7 +1106,7 @@ func loadFixture(path string) (*fixture.Script, *fixture.Host, error) {
 // moves none or the workspace cannot be opened, which serves no file op and
 // announces no `files` feature rather than stopping the companion: a machine
 // whose disk refuses the workspace still answers in text.
-func buildTransfers(config Config, host contracts.AgentsHost, logger *slog.Logger, asked func() (int64, bool)) (*transfer.Engine, string) {
+func buildTransfers(config Config, host contracts.AgentsHost, logger *slog.Logger, asked func() (int64, bool), folders func() bool) (*transfer.Engine, string) {
 	transferHost, ok := host.(contracts.TransferHost)
 	if !ok {
 		return nil, ""
@@ -1022,7 +1120,7 @@ func buildTransfers(config Config, host contracts.AgentsHost, logger *slog.Logge
 		var engine *transfer.Engine
 		engine, err = transfer.New(transfer.Options{
 			Host: transferHost, Workspace: ws, ChunkBytes: config.UploadChunkBytes,
-			PrefetchMaxBytes: config.PrefetchMaxBytes, Backoff: gateway.RetryDelay, PrefetchAsked: asked,
+			PrefetchMaxBytes: config.PrefetchMaxBytes, Backoff: gateway.RetryDelay, PrefetchAsked: asked, ConversationFolders: folders,
 			Logger: logger.With(slog.String("component", "files")),
 		})
 		if err == nil {

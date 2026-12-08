@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/uffici-ai/uffici-companion/internal/wire"
@@ -35,6 +36,9 @@ func (f *CallFailure) Error() string { return "call failed: " + string(f.Class) 
 // call is answered — so a handler that ignores its context stays bounded too.
 const MaxCallsInFlight = 32
 
+// drainingInstruction is what a call taken after DrainCalls relays (#3468).
+const drainingInstruction = "The companion is stopping; tell the person, and try again shortly."
+
 // busyInstruction is what a call over MaxCallsInFlight relays. The error
 // vocabulary is closed, so "busy" is an upstream_failed with its own sentence.
 const busyInstruction = "Too many platform requests are already in progress; tell the person, and try again shortly."
@@ -60,6 +64,13 @@ var defaultInstructions = map[wire.CallErrorClass]string{
 // they carry transcript content and memory rows. The one line per call names
 // the op, the callId, byte counts and the class.
 func (s *Surface) startCall(callCtx context.Context, connID string, sink *frameSink, call *wire.Call, requestBytes int, slots chan struct{}) {
+	if call.Op == wire.OpStatusReport {
+		// 🔴 Inline, in frame order (#3255): a report must never be applied after a
+		// `ready` frame or a later report that followed it on the wire.
+		payload, err := s.serveStatusReport(callCtx, connID, call.Payload)
+		s.answerCall(callCtx, connID, sink, call, requestBytes, 0, payload, err)
+		return
+	}
 	handler, served := s.calls[call.Op]
 	if !served {
 		// An answer, never a close: the connection and every other call on it stay up.
@@ -73,6 +84,16 @@ func (s *Surface) startCall(callCtx context.Context, connID string, sink *frameS
 			&CallFailure{Class: wire.ClassUpstreamFailed, Instruction: busyInstruction})
 		return
 	}
+	// 🔴 Counted HERE, on the read loop, before the frame after this one is read
+	// (#3468): a handler goroutine can start after a later frame has finished the
+	// run, so counting inside it would let DrainCalls miss a call the plugin sent
+	// first. Once a drain began, no handler starts at all.
+	if !s.inflight.start() {
+		<-slots
+		s.answerCall(callCtx, connID, sink, call, requestBytes, 0, nil,
+			&CallFailure{Class: wire.ClassUpstreamFailed, Instruction: drainingInstruction})
+		return
+	}
 	go func() {
 		started := time.Now()
 		opCtx, cancel := context.WithTimeout(callCtx, time.Duration(call.DeadlineMs)*time.Millisecond)
@@ -84,6 +105,7 @@ func (s *Surface) startCall(callCtx context.Context, connID string, sink *frameS
 		}
 		done := make(chan outcome, 1)
 		go func() {
+			defer s.inflight.done()
 			defer func() { <-slots }()
 			payload, err := handler(opCtx, call.Payload)
 			done <- outcome{payload, err}
@@ -196,4 +218,66 @@ func resultFor(callID string, payload json.RawMessage, err error) wire.Result {
 	}
 	result.Error = &wire.ResultError{Class: string(failure.Class), Instruction: instruction, Upstream: failure.Upstream}
 	return result
+}
+
+// DrainCalls stops taking calls and waits until every call already taken off
+// the wire has had its handler return (#3468), or ctx ends. A call taken after
+// it began is answered `upstream_failed` at once and runs no handler. A fixture
+// run calls it before closing its plugin log: a `logs.push` the plugin sent
+// before the frame that finished the run must be written, not dropped by a
+// close that won the race to its handler, and one sent after must never reach
+// the closed log or the canaries' push.
+func (s *Surface) DrainCalls(ctx context.Context) error {
+	return s.inflight.drain(ctx)
+}
+
+// callTracker counts handlers in flight. Not a sync.WaitGroup: a WaitGroup's
+// Add from zero must not race its Wait, and here calls keep arriving while a
+// caller waits.
+type callTracker struct {
+	mu       sync.Mutex
+	n        int
+	idle     chan struct{}
+	draining bool
+}
+
+// start counts one call, or refuses it once a drain began.
+func (c *callTracker) start() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.draining {
+		return false
+	}
+	if c.n == 0 {
+		c.idle = make(chan struct{})
+	}
+	c.n++
+	return true
+}
+
+func (c *callTracker) done() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n--
+	if c.n == 0 {
+		close(c.idle)
+	}
+}
+
+// drain refuses every later start, then waits for the calls already counted.
+func (c *callTracker) drain(ctx context.Context) error {
+	c.mu.Lock()
+	c.draining = true
+	if c.n == 0 {
+		c.mu.Unlock()
+		return nil
+	}
+	idle := c.idle
+	c.mu.Unlock()
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

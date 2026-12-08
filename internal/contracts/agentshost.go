@@ -127,6 +127,35 @@ type Read struct {
 	// ContextChanged names the levels a person changed since the agent last
 	// answered here (2026-10-12); empty when nothing changed or none was sent.
 	ContextChanged []ContextChange
+	// ChannelSend names a conversation whose channel will not send a free-form
+	// reply now (#3179), with the class and the sentence the agent relays; nil
+	// whenever the channel sends, and from an older gateway.
+	ChannelSend *ChannelSend
+	// PersonRequested names a conversation whose correspondent asked for a
+	// person (#3190), with the class and the sentence the agent relays; nil when
+	// nobody asked, and from an older gateway.
+	PersonRequested *PersonRequested
+}
+
+// PersonRequested is a correspondent's request for a person as the platform
+// named it: the transport, when, the class and the instruction. The companion
+// forwards it one to one and reads none of it.
+type PersonRequested struct {
+	Channel     string
+	RequestedAt string
+	Class       string
+	Instruction string
+}
+
+// ChannelSend is a closed send window as the platform named it: the transport,
+// its verdict, when the window closed (empty for a channel with none), the class
+// and the instruction. The companion forwards it one to one and reads none of it.
+type ChannelSend struct {
+	Channel     string
+	Verdict     string
+	ClosesAt    string
+	Class       string
+	Instruction string
 }
 
 // ContextChange is one context level that changed since the agent's last answer.
@@ -152,7 +181,8 @@ type Attachment struct {
 	Name string
 	Ref  string
 	// LocalPath is where the companion prefetched the file, relative to the
-	// workspace (#2673) — the companion's own fact, never the platform's. Empty
+	// workspace (#2673) — or to the conversation's folder when the plugin asked
+	// for one (#3255) — the companion's own fact, never the platform's. Empty
 	// when it was not prefetched.
 	LocalPath string
 	// PrefetchClass says why a prefetch the plugin asked for did not happen
@@ -226,6 +256,11 @@ type Handlers struct {
 	OnRelease func(conversationID string, reason ReleaseReason)
 	// OnDisconnect reports the doorbell closing, with a classified reason.
 	OnDisconnect func(reason string)
+	// BeforeRings runs after EVERY connect ticket, before any frame that
+	// connection carries reaches the handlers above (#3254 requirement 39).
+	// Optional. An error holds every later frame, in order, until it passes on a
+	// later connection; the context's error ends delivery.
+	BeforeRings func(ctx context.Context) error
 }
 
 // DoorbellClaim is one open doorbell connection. Closing it stops delivery.
@@ -299,9 +334,77 @@ type AgentsHost interface {
 	// the outcome is an error.
 	CloseRequest(ctx context.Context, requestID string, outcome Outcome, errorClass string) error
 
+	// ConversationStatuses asks which of the conversations this machine holds are
+	// still live, in the Trash, purged, left or unknown, for this agent (#3420).
+	// At most ConversationStatusMaxIDs ids a call; an empty list answers an empty
+	// map and asks nothing. 🔴 Every failure — a refusal, an older platform that
+	// does not serve the read (`unsupported`), an answer this build cannot read —
+	// is a returned error, NEVER a status: a caller that acts on `purged` must
+	// only ever hear it from the platform.
+	ConversationStatuses(ctx context.Context, conversationIDs []string) (map[string]ConversationStatus, error)
+
+	// Organization is the organization id from the newest connect-ticket or
+	// conversation-ticket answer this host received (#3420); known is false
+	// until one carried it.
+	Organization() (id string, known bool)
+
+	// SetConnectFacts sets what the NEXT connect-ticket request carries beyond
+	// the host's construction-time fields (#3420).
+	SetConnectFacts(facts ConnectFacts)
+
+	// PlatformFeatures is the platform's feature list as this host last heard it
+	// (#3420) — from a doorbell hello or a conversation-ticket answer, or the
+	// copy kept from an earlier run; known is false until either. A list the
+	// companion does not understand is carried, never branched on.
+	PlatformFeatures() (features []string, known bool)
+
 	// Close releases the host's resources.
 	Close() error
 }
+
+// ConversationStatus is what the platform answers about one conversation this
+// machine holds (#3420) — a closed set of five.
+type ConversationStatus string
+
+const (
+	// StatusLive — the conversation is live and the agent still takes part.
+	StatusLive ConversationStatus = "live"
+	// StatusTrashed — a person put the conversation in the Trash; it may return.
+	StatusTrashed ConversationStatus = "trashed"
+	// StatusPurged — the conversation was deleted for good, with this agent in it.
+	StatusPurged ConversationStatus = "purged"
+	// StatusLeft — the conversation is live, but the agent no longer takes part.
+	StatusLeft ConversationStatus = "left"
+	// StatusUnknown — the platform cannot say: never seen, another organization's,
+	// or a purge older than the platform keeps.
+	StatusUnknown ConversationStatus = "unknown"
+)
+
+// ConversationStatuses are the five, in the protocol's order.
+var ConversationStatuses = []ConversationStatus{StatusLive, StatusTrashed, StatusPurged, StatusLeft, StatusUnknown}
+
+// Valid reports whether s is one of the five.
+func (s ConversationStatus) Valid() bool {
+	for _, known := range ConversationStatuses {
+		if s == known {
+			return true
+		}
+	}
+	return false
+}
+
+// ConversationStatusMaxIDs bounds one ConversationStatuses call — the platform's
+// own bound.
+const ConversationStatusMaxIDs = 200
+
+// ErrTooManyConversations is a status call over ConversationStatusMaxIDs,
+// refused before anything is sent.
+var ErrTooManyConversations = errors.New("at most 200 conversations may be asked about in one call")
+
+// ConnectFacts is what a connect-ticket request carries beyond the host's
+// construction-time fields (#3420). It has no field yet: #3432 adds the
+// instance's facts and fills them.
+type ConnectFacts struct{}
 
 // ClassifiedError is a host failure with decision 32's two halves: a class for
 // the machine and an instruction the agent relays to the person. A host

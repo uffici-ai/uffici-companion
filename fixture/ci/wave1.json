@@ -67,7 +67,7 @@
   "memory": { "unavailableIn": ["onboarding"] },
   "conversations": {
     "files": {
-      "id": "conv_ci_files",
+      "id": "c1f11e50-0000-4000-8000-00000000f11e",
       "offset": "",
       "context": {
         "blocks": [
@@ -98,14 +98,14 @@
             {
               "id": "f1.0",
               "name": "invoice-2026-118.pdf",
-              "ref": "conversations/conv_ci_files/invoice-2026-118.pdf",
+              "ref": "conversations/c1f11e50-0000-4000-8000-00000000f11e/invoice-2026-118.pdf",
               "contentType": "application/pdf",
               "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA2OSA+PgpzdHJlYW0KQlQgL0YxIDEyIFRmIDcyIDcyMCBUZCAoSW52b2ljZSAyMDI2LTExOCwgTGlzYm9uLiBbcGRmLWNhbmFyeV0pIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwMzYwIDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNDMwCiUlRU9GCg=="
             },
             {
               "id": "f1.1",
               "name": "meter.png",
-              "ref": "conversations/conv_ci_files/meter.png",
+              "ref": "conversations/c1f11e50-0000-4000-8000-00000000f11e/meter.png",
               "contentType": "image/png",
               "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAIXRFWHRDb21tZW50AE1ldGVyIHBob3RvLiBbcG5nLWNhbmFyeV3nh4VUAAAADElEQVR4nGP4P5MBAAQzAZncH4SNAAAAAElFTkSuQmCC"
             }

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
@@ -53,6 +54,19 @@ type Subject struct {
 	// sharing a word with it answer that text (#2385). Nil for a subject whose
 	// memory already works; a canned host configures its answers here.
 	SeedMemory func(text string)
+	// ChangeOrganization makes the NEXT connect-ticket and conversation-ticket
+	// answers name id (#3420) — a ticket already held keeps the one it named.
+	ChangeOrganization func(id string)
+	// SetConversationStatus sets what a status call answers for one
+	// conversation; an unset one answers unknown.
+	SetConversationStatus func(conversationID string, status contracts.ConversationStatus)
+	// RefuseStatuses makes every later status call go unanswered.
+	RefuseStatuses func()
+	// SetPlatformFeatures sets the platform's feature list the subject is told.
+	SetPlatformFeatures func(features []string)
+	// AwaitConnected returns once an open doorbell has connected (its connect
+	// ticket answered); nil for a subject whose open is already connected.
+	AwaitConnected func() error
 }
 
 // Factory builds a Subject seeded with the standard transcript below.
@@ -185,6 +199,39 @@ func Run(t *testing.T, name string, factory Factory) {
 				OnRing: func(contracts.Ring) {},
 			}); err == nil {
 				t.Fatal("opened with nil handlers: deliveries would vanish with nothing said")
+			}
+		})
+
+		// #3254 requirement 39: the steps before the first ring have passed
+		// before any ring reaches OnRing, whoever the host is.
+		t.Run("the steps before rings run before the first ring", func(t *testing.T) {
+			subject := factory(t)
+			passed := make(chan struct{})
+			var once sync.Once
+			delivered := make(chan bool, 1)
+			claim, err := subject.Host.OpenDoorbell(context.Background(), contracts.Handlers{
+				OnRing: func(contracts.Ring) {
+					select {
+					case <-passed:
+						delivered <- true
+					default:
+						delivered <- false
+					}
+				},
+				OnCancel:     func(string, contracts.CancelReason) {},
+				OnDisconnect: func(string) {},
+				// Once per connection: a host that reconnects runs them again.
+				BeforeRings: func(context.Context) error { once.Do(func() { close(passed) }); return nil },
+			})
+			if err != nil {
+				t.Fatalf("OpenDoorbell: %v", err)
+			}
+			t.Cleanup(func() { _ = claim.Close() })
+			if err := subject.DeliverRing(standardRing(subject.ConversationID)); err != nil {
+				t.Fatalf("DeliverRing: %v", err)
+			}
+			if !<-delivered {
+				t.Fatal("a ring reached OnRing before the steps before rings had passed")
 			}
 		})
 
@@ -388,6 +435,8 @@ func Run(t *testing.T, name string, factory Factory) {
 				t.Fatalf("closing twice: %v — shutdown paths call it from more than one place", err)
 			}
 		})
+
+		runPlatformFacts(t, factory)
 
 		t.Run("a logs ticket answers the policy and a push is taken whole", func(t *testing.T) {
 			subject := factory(t)

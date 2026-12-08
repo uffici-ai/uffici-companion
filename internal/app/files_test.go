@@ -449,12 +449,12 @@ func TestTheScriptedHostMovesFilesForTheEngine(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := host.DeliverRing(contracts.Ring{RingID: "r", RequestID: "req_1", ConversationID: "conv_ci_files", ThroughCursor: "c0001"}); err != nil {
+	if err := host.DeliverRing(contracts.Ring{RingID: "r", RequestID: "req_1", ConversationID: "c1f11e50-0000-4000-8000-00000000f11e", ThroughCursor: "c0001"}); err != nil {
 		t.Fatal(err)
 	}
 	workspace := t.TempDir()
 	engine, root := buildTransfers(Config{Workspace: workspace, UploadChunkBytes: 1 << 20, PrefetchMaxBytes: 1 << 20},
-		host, slog.New(slog.DiscardHandler), func() (int64, bool) { return 1 << 20, true })
+		host, slog.New(slog.DiscardHandler), func() (int64, bool) { return 1 << 20, true }, nil)
 	if engine == nil {
 		t.Fatal("the scripted host serves no files")
 	}

@@ -42,7 +42,7 @@ const AttachWait = 15 * time.Second
 // RestartHarnessLine is what a `restartHarness` step asks the run's driver to
 // act on (#2235).
 //
-// 🔴 A published literal: `scripts/hermes-e2e.mjs` and the plugin's
+// 🔴 A published literal: the platform's first-conversation driver and the plugin's
 // `dev/e2e.py` restart the harness's container when the companion logs it, and
 // both are pinned to this spelling from the platform's root. Rewording it here
 // alone would leave the step waiting on a restart nobody performs.
@@ -53,8 +53,8 @@ const RestartHarnessLine = "restart the harness"
 //
 // 🔴 A published literal, like RestartHarnessLine: both drivers end that
 // conversation's session INSIDE the real harness when the companion logs it —
-// for Hermes, its row in `state.db`, which a live gateway reads at routing time
-// and replaces with a new, empty session. Pinned from the platform's root.
+// a harness's own session record (#2414), which a live harness reads at routing
+// time and replaces with a new, empty session. Pinned from the platform's root.
 const EndHarnessSessionLine = "end the harness session"
 
 // Plugin is what the runner can do to the attached plugin, for the steps that
@@ -455,6 +455,10 @@ func (r *Runner) ring(index int, step fixture.Step) string {
 	if err != nil {
 		return err.Error()
 	}
+	cause, err := r.host.CauseOf(step.Conversation, step.CauseEntry)
+	if err != nil {
+		return err.Error()
+	}
 	requestID := fmt.Sprintf("req_%d", index)
 	r.ringMu.Lock()
 	r.lastRing = requestID
@@ -466,7 +470,7 @@ func (r *Runner) ring(index int, step fixture.Step) string {
 		RequestID:      requestID,
 		ConversationID: conversation.ID,
 		Reason:         step.Reason,
-		Cause:          contracts.Cause{EntryID: step.CauseEntry},
+		Cause:          cause,
 		Deadline:       deadline,
 		SinceCursor:    since,
 		ThroughCursor:  step.ThroughCursor,

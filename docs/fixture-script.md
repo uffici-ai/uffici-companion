@@ -52,6 +52,11 @@ working in one conversation and an outage in another. The scripted host serves a
 op or a tool call on any request it rang, closed or not; the platform refuses one on a
 closed request, so a script never relies on that.
 
+`organizationId` and `platformFeatures` are optional: where the agent stands. The
+organization is what every connect and conversation ticket answers, and the host reports it
+once one has; absent, the organization is not known. The feature list (at most 32 entries
+of at most 64 characters) is what the host answers from the start; absent, the empty list.
+
 `logs` is optional: what the scripted host answers a logs ticket with. Absent,
 shipping is on with the harness at `warn`, the platform's default. `ci/wave1.json` raises
 it to `info` so a turn's Hermes lines are shipped — and its runs raise the machine's own
@@ -71,7 +76,7 @@ Keyed by a name the steps use; `id` is what travels the wire.
 
 | Step | What it does |
 |---|---|
-| `ring` | Opens a request: `conversation`, `reason`, `causeEntry`, `throughCursor`, `deadlineMs`, `resetSession` |
+| `ring` | Opens a request: `conversation`, `reason`, `causeEntry` (required, an entry the conversation holds by then), `throughCursor`, `deadlineMs`, `resetSession` |
 | `appendEntries` | Adds entries mid-run — a message arriving while the agent answers |
 | `expectAck` | Waits for an ack on the current request: `outcome`, `session`, `withinMs` |
 | `expectOpener` / `expectNoOpener` | Whether **this** request earned an opener |

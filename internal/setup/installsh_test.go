@@ -296,6 +296,44 @@ func TestInstallScriptWithAPairingCodeNeedsNoTerminalAndNeverPrintsTheCode(t *te
 	}
 }
 
+// #3254 requirement 35: `--plugin` and `--plugin-dir` name a plugin, never a
+// secret — the script shows them as given, and still masks only the code.
+func TestInstallScriptShowsThePluginFlagsAndMasksOnlyTheCode(t *testing.T) {
+	archive := fakeBinaryArchive(t)
+	assets := releaseAssets(archive, sha(archive)+"  "+thisAsset()+"\n")
+	server := httptest.NewServer(withLatest(func(w http.ResponseWriter, r *http.Request) {
+		if body, ok := assets[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]]; ok {
+			_, _ = w.Write(body)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	args := []string{"--plugin", "kit", "--plugin-dir", "/src/kit", "--harness", "example", "--gateway-url", "https://agents.example", "--pairing-code", "K7QP-2XMD"}
+	out, err := runInstallerWithoutATerminal(t, server, t.TempDir(), args...)
+	if err != nil {
+		t.Fatalf("the installer failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "fake-uffici setup "+strings.Join(args, " ")) {
+		t.Fatalf("the hand-over changed the arguments:\n%s", out)
+	}
+	shown := false
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "uffici-install:") {
+			continue
+		}
+		if strings.Contains(line, "K7QP") {
+			t.Fatalf("the script printed the code: %q", line)
+		}
+		if strings.Contains(line, "--plugin kit --plugin-dir /src/kit") && strings.Contains(line, "--pairing-code ****-****") {
+			shown = true
+		}
+	}
+	if !shown {
+		t.Fatalf("no line shows the plugin flags as given beside the masked code:\n%s", out)
+	}
+}
+
 func TestInstallScriptFetchesThroughTheAPIWithAToken(t *testing.T) {
 	archive := fakeBinaryArchive(t)
 	sums := []byte(sha(archive) + "  " + thisAsset() + "\n")

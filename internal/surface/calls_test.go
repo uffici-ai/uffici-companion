@@ -335,3 +335,92 @@ func TestAnOversizedResultFromThePluginClosesAsTheCompanionsFrame(t *testing.T) 
 		t.Fatalf("a result is the companion's frame, at any size; closed with %q", reason)
 	}
 }
+
+// DrainCalls waits for a call already taken off the wire (#3468) — the fixture
+// run's end depends on it — and refuses, at once and with no handler, a call
+// taken after it began.
+func TestDrainCallsWaitsForACallTakenAndRefusesALaterOne(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 2)
+	r := newRigWith(t, Options{Calls: map[string]CallHandler{
+		"held": func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			started <- struct{}{}
+			select {
+			case <-release:
+				return json.RawMessage(`{}`), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	}})
+	conn := r.attach(t, testToken)
+	receive(t, conn)
+	send(t, conn, call("call-held", "held", 5000, nil))
+	<-started
+
+	drained := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		drained <- r.surface.DrainCalls(ctx)
+	}()
+	select {
+	case err := <-drained:
+		t.Fatalf("DrainCalls returned while the handler still ran: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	// The drain has begun: a call taken now is refused and its handler never runs.
+	send(t, conn, call("call-late", "held", 5000, nil))
+	late := receiveResult(t, conn)
+	if late["callId"] != "call-late" || errorClass(late) != "upstream_failed" {
+		t.Fatalf("a call after the drain began must be refused upstream_failed, got %v", late)
+	}
+	if len(started) != 0 {
+		t.Fatal("a call taken after the drain began ran its handler")
+	}
+	close(release)
+	if err := <-drained; err != nil {
+		t.Fatalf("DrainCalls did not see the handler return: %v", err)
+	}
+	if result := receiveResult(t, conn); result["callId"] != "call-held" {
+		t.Fatalf("the held call was not answered: %v", result)
+	}
+	stillOpen(t, conn)
+}
+
+// The tracker itself: a count started is waited for, every burst on its own
+// channel, nothing in flight drains at once, and a drain refuses what follows.
+// The read-loop ordering (counted before the next frame) is guarded end to end
+// by the app's TestAFixtureRunWaitsForAPushTheScriptOutran.
+func TestTheCallTrackerWaitsForEachBurstAndRefusesAfterADrain(t *testing.T) {
+	var first callTracker
+	if err := first.drain(context.Background()); err != nil {
+		t.Fatalf("nothing in flight must drain at once: %v", err)
+	}
+	if first.start() {
+		t.Fatal("a drained tracker took a call")
+	}
+
+	var tracker callTracker
+	for burst := 0; burst < 2; burst++ {
+		if !tracker.start() {
+			t.Fatal("a live tracker refused a call")
+		}
+		tracker.done()
+	}
+	if !tracker.start() {
+		t.Fatal("a live tracker refused a call")
+	}
+	short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := tracker.drain(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a call in flight was not waited for: %v", err)
+	}
+	if tracker.start() {
+		t.Fatal("a call was taken after a drain began")
+	}
+	tracker.done()
+	if err := tracker.drain(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}

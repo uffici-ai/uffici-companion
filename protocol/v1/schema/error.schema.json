@@ -38,6 +38,7 @@
 						"forget_refused",
 						"archived",
 						"attachment_unknown",
+						"attachment_unsupported",
 						"transfer_denied",
 						"needs_approval",
 						"ask_unavailable",
@@ -48,7 +49,10 @@
 						"destination_refused",
 						"grant_refused",
 						"file_changed",
-						"checksum_mismatch"
+						"checksum_mismatch",
+						"window_closed",
+						"person_requested",
+						"unsupported"
 					]
 				},
 				"instruction": {

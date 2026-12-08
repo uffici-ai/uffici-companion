@@ -56,3 +56,26 @@ func TestTheStubCountsItsReads(t *testing.T) {
 		t.Fatalf("counts are (%d, %d), want (1, 1)", delta, opener)
 	}
 }
+
+// #3420: the stub's platform facts start unknown and answer what they are told.
+func TestTheStubsPlatformFactsStartUnknown(t *testing.T) {
+	host := New()
+	if _, known := host.PlatformFeatures(); known {
+		t.Fatal("the list was known before it was set")
+	}
+	if _, known := host.Organization(); known {
+		t.Fatal("the organization was known before it was set")
+	}
+	if host.ConnectFactsSet() != nil {
+		t.Fatal("connect facts were recorded before any were set")
+	}
+	host.SetConnectFacts(contracts.ConnectFacts{})
+	if host.ConnectFactsSet() == nil {
+		t.Fatal("the connect facts set were not recorded")
+	}
+	host.SetPlatformFeatures([]string{"a"})
+	host.SetPlatformFeatures(nil)
+	if _, known := host.PlatformFeatures(); known {
+		t.Fatal("nil did not make the list unknown again")
+	}
+}

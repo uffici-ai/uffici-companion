@@ -42,6 +42,17 @@
         }
       }
     },
+    "organizationId": {
+      "description": "The organization the scripted host's connect and conversation tickets answer (#3420). Absent: not known, as with a gateway that names none.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "platformFeatures": {
+      "description": "The platform's feature list the scripted host answers from the start (#3420). Absent: the empty list.",
+      "type": "array",
+      "maxItems": 32,
+      "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+    },
     "memory": {
       "description": "The agent's memory (#2385). Absent: a working memory — what a request remembers in a conversation is recalled there, newest first, by a query sharing one of its words of four or more letters (a stand-in for the platform's search: the e2e asserts the round trip, not the ranking). `unavailable: true` answers every memory op `platform_unavailable`, the knowledge-api-down case.",
       "type": "object",

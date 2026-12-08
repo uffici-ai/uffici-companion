@@ -66,6 +66,13 @@ func TestValidateRefusesTheWaysAScriptCanAssertNothing(t *testing.T) {
 			"rings with no reason",
 		},
 		{
+			// The platform's ring always names its cause; a brief without one is
+			// outside the wire's schema (#3461).
+			"a ring with no cause entry",
+			func(s *Script) { s.Steps[0].CauseEntry = "" },
+			"rings with no cause entry",
+		},
+		{
 			"a cause entry that is not in the store",
 			func(s *Script) { s.Steps[0].CauseEntry = "e99" },
 			"nor appended by an earlier step",

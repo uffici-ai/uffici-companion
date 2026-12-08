@@ -1,0 +1,7 @@
+{
+	"error": {
+		"class": "unsupported",
+		"instruction": "This agent's platform does not support that yet. Tell the person it needs a newer version.",
+		"retryable": false
+	}
+}

@@ -1,0 +1,9 @@
+{
+	"statuses": {
+		"a1b2c3d4-e5f6-4789-8abc-def012345678": "purged",
+		"6f1c0f7a-2f0e-4f2e-9b1e-0d6a0b5c7e21": "unknown",
+		"0b9d2f4e-3c1a-4e8b-9f7d-5a6c8e0b1d23": "live",
+		"7c5e3a1b-9d8f-4b6a-8c2e-1f0d9e8c7b6a": "left",
+		"5e4d3c2b-1a09-4f8e-9d7c-6b5a4f3e2d1c": "trashed"
+	}
+}

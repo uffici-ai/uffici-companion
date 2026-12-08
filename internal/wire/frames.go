@@ -229,6 +229,9 @@ type Capabilities struct {
 	// PrefetchAttachments asks for a brief's attachments to be downloaded into
 	// the workspace before the brief is handed over.
 	PrefetchAttachments *PrefetchAttachments `json:"prefetchAttachments,omitempty"`
+	// ConversationFolders asks for every file op to resolve inside the folder of
+	// the request's conversation, and for `files.folder` (#3255).
+	ConversationFolders bool `json:"conversationFolders,omitempty"`
 }
 
 // PrefetchAttachments is the plugin's prefetch budget, in bytes per brief.
@@ -310,6 +313,15 @@ const FeatureMemory = "memory"
 // when both are served.
 const FeatureFiles = "files"
 
+// FeatureConversationFolders says a plugin that declared the capability of that
+// name gets per-conversation folders and may call `files.folder` (#3255).
+// Announced only beside FeatureFiles, and only when `files.folder` is served.
+const FeatureConversationFolders = "conversationFolders"
+
+// FeatureStatusReport says the plugin may call `status.report` (#3255): tell the
+// companion its harness instance cannot answer, and why.
+const FeatureStatusReport = "statusReport"
+
 // Cause is the recorded human cause a request answers.
 type Cause struct {
 	EntryID  string `json:"entryId"`
@@ -336,6 +348,38 @@ type Brief struct {
 	// last answered here (2026-10-12). Optional: absent when nothing changed and
 	// from an older companion; the plugin then says nothing.
 	ContextChanged []ContextChange `json:"contextChanged,omitempty"`
+	// ChannelSend names a closed send window (#3179) with the class and the
+	// sentence the agent relays. Optional: absent whenever the channel sends and
+	// from an older companion.
+	ChannelSend *ChannelSend `json:"channelSend,omitempty"`
+	// PersonRequested names a correspondent's request for a person (#3190) with
+	// the class and the sentence the agent relays. Optional: absent when nobody
+	// asked and from an older companion.
+	PersonRequested *PersonRequested `json:"personRequested,omitempty"`
+	// PlatformFeatures is the platform's feature list as the companion last
+	// heard it, empty when it heard none. Optional: absent from an older
+	// companion. An open vocabulary: a plugin acts only on a value it knows.
+	PlatformFeatures []string `json:"platformFeatures,omitempty"`
+}
+
+// PersonRequested is a correspondent's request for a person: the transport,
+// when, the class and the instruction — the platform's, forwarded one to one.
+type PersonRequested struct {
+	Channel     string `json:"channel"`
+	RequestedAt string `json:"requestedAt"`
+	Class       string `json:"class"`
+	Instruction string `json:"instruction"`
+}
+
+// ChannelSend is a conversation whose channel will not send a free-form reply
+// now: the transport, the verdict, when the window closed, the class and the
+// instruction — the platform's, forwarded one to one.
+type ChannelSend struct {
+	Channel     string `json:"channel"`
+	Verdict     string `json:"verdict"`
+	ClosesAt    string `json:"closesAt,omitempty"`
+	Class       string `json:"class"`
+	Instruction string `json:"instruction"`
 }
 
 // ContextChange is one context level that changed since the agent's last answer.
@@ -384,7 +428,7 @@ type Ack struct {
 //
 // 🔴 The gap between the two is real, and it is where the first turn of every
 // run was being lost: a harness connects its platform adapters while it is
-// still starting (Hermes does so "before the gateway reaches running"), and an
+// still starting (#2164: before its gateway reaches running), and an
 // inbound message arriving before its own message handler is installed is
 // discarded without a trace. `hello` means "I am here"; this means "send me
 // work". The companion HOLDS every ring until it arrives.

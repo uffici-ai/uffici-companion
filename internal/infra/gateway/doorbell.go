@@ -62,7 +62,7 @@ type doorbell struct {
 func (d *doorbell) run(ctx context.Context) {
 	defer close(d.done)
 	dispatched := make(chan struct{})
-	go d.dispatch(dispatched)
+	go d.dispatch(ctx, dispatched)
 	defer func() {
 		close(d.frames)
 		<-dispatched
@@ -107,25 +107,64 @@ func (d *doorbell) enqueue(ctx context.Context, frame any) bool {
 // disconnected is a frame-queue entry carrying OnDisconnect's reason.
 type disconnected string
 
-func (d *doorbell) dispatch(finished chan<- struct{}) {
+// connected is the frame-queue entry a connect ticket's socket puts ahead of
+// every frame it carries: the handlers' BeforeRings runs on it (#3254
+// requirement 39).
+type connected struct{}
+
+func (d *doorbell) dispatch(ctx context.Context, finished chan<- struct{}) {
 	defer close(finished)
+	// held is every frame that arrived while the steps before the first ring had
+	// not passed, kept in order: a cancel is never handled before the ring it
+	// withdraws, so nothing after a held ring may overtake it.
+	var held []any
+	blocked := false
 	for frame := range d.frames {
-		switch value := frame.(type) {
-		case protocol.Ring:
-			d.host.remember(value.RequestID, value.ConversationID)
-			d.handlers.OnRing(toRing(value))
-		case protocol.Cancel:
-			d.handlers.OnCancel(value.RequestID, contracts.CancelReason(value.Reason))
-		case protocol.Release:
-			// The conversation's cached ticket goes with it: nothing more is read there
-			// until the next arrival, which mints its own.
-			d.host.forgetConversation(value.ConversationID)
-			if d.handlers.OnRelease != nil {
-				d.handlers.OnRelease(value.ConversationID, contracts.ReleaseReason(value.Reason))
+		if _, ok := frame.(connected); ok {
+			if d.handlers.BeforeRings == nil {
+				continue
 			}
-		case disconnected:
-			d.handlers.OnDisconnect(string(value))
+			if err := d.handlers.BeforeRings(ctx); err != nil {
+				if ctx.Err() != nil {
+					// Delivery is over; drain so the connection loop never blocks.
+					for range d.frames {
+					}
+					return
+				}
+				blocked = true
+				continue
+			}
+			blocked = false
+			for _, owed := range held {
+				d.handle(owed)
+			}
+			held = nil
+			continue
 		}
+		if blocked {
+			held = append(held, frame)
+			continue
+		}
+		d.handle(frame)
+	}
+}
+
+func (d *doorbell) handle(frame any) {
+	switch value := frame.(type) {
+	case protocol.Ring:
+		d.host.remember(value.RequestID, value.ConversationID)
+		d.handlers.OnRing(toRing(value))
+	case protocol.Cancel:
+		d.handlers.OnCancel(value.RequestID, contracts.CancelReason(value.Reason))
+	case protocol.Release:
+		// The conversation's cached ticket goes with it: nothing more is read there
+		// until the next arrival, which mints its own.
+		d.host.forgetConversation(value.ConversationID)
+		if d.handlers.OnRelease != nil {
+			d.handlers.OnRelease(value.ConversationID, contracts.ReleaseReason(value.Reason))
+		}
+	case disconnected:
+		d.handlers.OnDisconnect(string(value))
 	}
 }
 
@@ -171,6 +210,12 @@ func (d *doorbell) connectOnce(ctx context.Context, policy *backoff) (endKind, t
 	}
 	conn.SetReadLimit(maxFrameBytes)
 	h.setConn(conn)
+	// Ahead of every frame this socket carries: the steps before its first ring.
+	if !d.enqueue(ctx, connected{}) {
+		_ = conn.Close(websocket.StatusNormalClosure, "reconnecting")
+		h.setConn(nil)
+		return endTransient, 0, DisconnectConnectionLost
+	}
 	// 🔴 Closed on EVERY exit, before the loop dials again (#2094). A socket this
 	// companion has given up on but never closed stays registered on its gateway
 	// replica until three heartbeats pass — and its next pong puts the entry
@@ -253,12 +298,17 @@ func (d *doorbell) connectOnce(ctx context.Context, policy *backoff) (endKind, t
 			switch envelope.Type {
 			case protocol.FrameHello:
 				var hello protocol.Hello
-				if json.Unmarshal(raw, &hello) == nil && hello.HeartbeatSeconds > 0 {
+				readable := json.Unmarshal(raw, &hello) == nil
+				if readable && hello.HeartbeatSeconds > 0 {
 					silence = time.Duration(hello.HeartbeatSeconds) * time.Second
 					watchdog.Reset(silence * 3)
 				}
 				policy.connected()
 				helloAt = h.api.now()
+				// The platform's feature list rides every hello (#3420); none is empty.
+				if readable {
+					h.facts.setFeatures(hello.PlatformFeatures)
+				}
 				h.setDoorbell(nonEmpty(hello.ConnectionID, "unnamed"))
 				h.log.Info("the doorbell is connected", slog.String("connectionId", hello.ConnectionID))
 			case protocol.FrameRing:

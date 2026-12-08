@@ -28,6 +28,14 @@ func newFor(t *testing.T, schema string) any {
 		return &CloseResponse{}
 	case "connect-ticket-request":
 		return &ConnectTicketRequest{}
+	case "connect-ticket-response":
+		return &ConnectTicketResponse{}
+	case "conversation-status-request":
+		return &ConversationStatusRequest{}
+	case "conversation-status-response":
+		return &ConversationStatusResponse{}
+	case "reconcile-ticket-request":
+		return &ReconcileTicketRequest{}
 	case "context":
 		return &Context{}
 	case "conversation-ticket-request":
@@ -119,6 +127,8 @@ var clientBodies = map[string]bool{
 	"tool-rerun-request": true,
 	// A transfer's grant request (#2671).
 	"transfer-request": true,
+	// The reconcile mint and the status read (#3420).
+	"reconcile-ticket-request": true, "conversation-status-request": true,
 }
 
 type golden struct{ schema, name string }

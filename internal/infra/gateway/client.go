@@ -27,7 +27,7 @@ const ticketRenewBefore = 60 * time.Second
 
 // client is the JSON control plane and the ticket mints, over HTTPS.
 //
-// 🔴 The agent key is used on the three mints and NOWHERE else: every other call
+// 🔴 The agent key is used on the four mints and NOWHERE else: every other call
 // carries a ticket (#2065). The key and every ticket are secret-class — they go
 // into an `Authorization` header and never into a log line, an error string or
 // a URL.
@@ -41,6 +41,12 @@ type client struct {
 
 	mu      sync.Mutex
 	tickets map[string]conversationTicket
+	// reconcile is the one reconcile ticket (#3420), reused for its life.
+	reconcile conversationTicket
+
+	// facts receives the organization and the feature list the ticket answers
+	// carry (#3420); nil on the log client, which mints neither.
+	facts *platformFacts
 
 	// inFlight and lastStart are the control plane's activity, read by the log
 	// shipper through Host.Busy so it never competes with a call a person is
@@ -114,7 +120,7 @@ func (c *client) call(ctx context.Context, method, path string, query url.Values
 // mintConnect mints a connection ticket — seconds-lived and single-use, so one
 // per dial.
 func (c *client) mintConnect(ctx context.Context, harness protocol.HarnessFacts, version string, plugin *protocol.PluginFacts, host *protocol.HostFacts) (string, error) {
-	var answer protocol.TicketResponse
+	var answer protocol.ConnectTicketResponse
 	err := c.call(ctx, http.MethodPost, "/v1/tickets/connect", nil, c.key, protocol.ConnectTicketRequest{
 		InstanceID: c.instanceID,
 		Client:     protocol.ClientFacts{Name: ClientName, Version: version},
@@ -127,6 +133,9 @@ func (c *client) mintConnect(ctx context.Context, harness protocol.HarnessFacts,
 	}
 	if answer.Ticket == "" {
 		return "", localError(ClassPlatformError, http.StatusOK)
+	}
+	if c.facts != nil {
+		c.facts.setOrganization(answer.OrganizationID)
 	}
 	return answer.Ticket, nil
 }
@@ -149,6 +158,12 @@ func (c *client) conversationTicket(ctx context.Context, conversationID string) 
 	}
 	if answer.Ticket == "" || answer.ConversationID != conversationID {
 		return "", localError(ClassPlatformError, http.StatusOK)
+	}
+	if c.facts != nil {
+		// The newest answer names where the agent stands: the organization, and the
+		// platform's feature list — replaced whole, none being the empty list.
+		c.facts.setOrganization(answer.OrganizationID)
+		c.facts.setFeatures(answer.PlatformFeatures)
 	}
 	c.mu.Lock()
 	// Expired tickets go as a new one arrives: one entry per conversation ever

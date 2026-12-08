@@ -62,6 +62,9 @@ type Options struct {
 	// PrefetchAsked reports the attached plugin's prefetch budget, and whether
 	// it asked for prefetch at all — 🔴 the PLUGIN's choice, never this side's.
 	PrefetchAsked func() (maxBytes int64, asked bool)
+	// ConversationFolders reports whether the attached plugin asked for a folder
+	// per conversation (#3255) — the PLUGIN's choice. Nil asks nothing.
+	ConversationFolders func() bool
 	// Logger receives one line per transfer: ids, sizes, classes. Nil discards.
 	Logger *slog.Logger
 }
@@ -76,6 +79,7 @@ type Engine struct {
 	backoff       func(int) time.Duration
 	sleep         func(context.Context, time.Duration) error
 	prefetchAsked func() (int64, bool)
+	folders       func() bool
 	log           *slog.Logger
 
 	mu     sync.Mutex
@@ -93,7 +97,7 @@ func New(options Options) (*Engine, error) {
 		host: options.Host, ws: options.Workspace,
 		chunk: options.ChunkBytes, prefetchMax: options.PrefetchMaxBytes, attempts: options.Attempts,
 		backoff: options.Backoff, sleep: options.Sleep, prefetchAsked: options.PrefetchAsked,
-		log: options.Logger, active: map[string]map[uint64]context.CancelFunc{},
+		folders: options.ConversationFolders, log: options.Logger, active: map[string]map[uint64]context.CancelFunc{},
 	}
 	if e.chunk <= 0 {
 		e.chunk = DefaultChunkBytes
@@ -115,6 +119,9 @@ func New(options Options) (*Engine, error) {
 	}
 	if e.prefetchAsked == nil {
 		e.prefetchAsked = func() (int64, bool) { return 0, false }
+	}
+	if e.folders == nil {
+		e.folders = func() bool { return false }
 	}
 	if e.log == nil {
 		e.log = slog.New(slog.DiscardHandler)
@@ -278,8 +285,20 @@ func (e *Engine) retry(ctx context.Context, err error, failures int) bool {
 	return e.sleep(ctx, delay) == nil
 }
 
-// A segment a platform id may become on disk: no separator, no leading dot.
-var safeSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
+// conversationIDPattern is the one shape a conversation id may have before it
+// becomes a path segment: a lower-case UUID (#3255). Never `.`, `..`, empty,
+// upper case or a separator — `.` would name the whole `conversations/`.
+var conversationIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// conversationDir is the ONE builder of a conversation's directory, relative to
+// the workspace: every path naming a conversation goes through it, with the
+// plugin's folders or without them (#3255).
+func conversationDir(conversationID string) (string, error) {
+	if !conversationIDPattern.MatchString(conversationID) {
+		return "", &FenceError{Reason: FenceInvalid}
+	}
+	return ConversationsDir + "/" + conversationID, nil
+}
 
 // attachmentIDPattern is an attachment id the companion caches on disk — the
 // platform's `<messageId>.<index>`, and anything else WITHOUT a `-`: the id

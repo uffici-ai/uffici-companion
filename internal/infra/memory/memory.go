@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
@@ -56,6 +57,12 @@ type Host struct {
 	memoryCalls   []OpCall
 	memoryAnswers map[contracts.MemoryOp]json.RawMessage
 	memoryErr     error
+	// The platform facts (#3420).
+	org          string
+	features     []string
+	connectFacts *contracts.ConnectFacts
+	statuses     map[string]contracts.ConversationStatus
+	statusErr    error
 }
 
 // ToolCall is one recorded tool call (#2349).
@@ -72,6 +79,8 @@ type conversation struct {
 	entries []contracts.Entry
 	context *contracts.Context
 	changed []contracts.ContextChange
+	send    *contracts.ChannelSend
+	person  *contracts.PersonRequested
 }
 
 type openRequest struct {
@@ -89,6 +98,7 @@ func New() *Host {
 		tools:         map[string][]contracts.Tool{},
 		answers:       map[string]contracts.ToolResult{},
 		callNames:     map[string]string{},
+		statuses:      map[string]contracts.ConversationStatus{},
 	}
 }
 
@@ -119,10 +129,37 @@ func (h *Host) SetContextChanged(conversationID string, changed []contracts.Cont
 	}
 }
 
+// SetPersonRequested gives a seeded conversation the request for a person its
+// delta read names (#3190); nil reads as nobody asked.
+func (h *Host) SetPersonRequested(conversationID string, person *contracts.PersonRequested) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if state, ok := h.conversations[conversationID]; ok {
+		state.person = person
+	}
+}
+
+// SetChannelSend gives a seeded conversation the closed send window its delta
+// read names (#3179); nil reads as a channel that sends.
+func (h *Host) SetChannelSend(conversationID string, send *contracts.ChannelSend) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if state, ok := h.conversations[conversationID]; ok {
+		state.send = send
+	}
+}
+
 // OpenDoorbell registers the handlers.
-func (h *Host) OpenDoorbell(_ context.Context, handlers contracts.Handlers) (contracts.DoorbellClaim, error) {
+func (h *Host) OpenDoorbell(ctx context.Context, handlers contracts.Handlers) (contracts.DoorbellClaim, error) {
 	if handlers.OnRing == nil || handlers.OnCancel == nil || handlers.OnDisconnect == nil {
 		return nil, fmt.Errorf("memory: OpenDoorbell needs all three handlers")
+	}
+	// A stand-in host's one connection is its open: the steps before the first
+	// ring run here, once, before any ring can be played (#3254 requirement 39).
+	if handlers.BeforeRings != nil {
+		if err := handlers.BeforeRings(ctx); err != nil {
+			return nil, fmt.Errorf("memory: the steps before the first ring did not pass: %w", err)
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -178,7 +215,7 @@ func (h *Host) ReadSince(_ context.Context, conversationID, since, through strin
 		}
 		out = append(out, entry)
 	}
-	return contracts.Read{Entries: out, Context: state.context, ContextChanged: state.changed}, nil
+	return contracts.Read{Entries: out, Context: state.context, ContextChanged: state.changed, ChannelSend: state.send, PersonRequested: state.person}, nil
 }
 
 // ReadOpener returns the tail through `through`, including the agent's own.
@@ -465,4 +502,86 @@ func (h *Host) Budgets() (delta, opener []int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]int(nil), h.deltaBudgets...), append([]int(nil), h.openerBudgets...)
+}
+
+// The platform facts (#3420) — what the stub answers, set by its caller.
+
+// SetOrganization sets what Organization answers; empty is not known.
+func (h *Host) SetOrganization(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.org = id
+}
+
+// Organization answers what SetOrganization set.
+func (h *Host) Organization() (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.org, h.org != ""
+}
+
+// SetConnectFacts records the facts; ConnectFactsSet reads them back.
+func (h *Host) SetConnectFacts(facts contracts.ConnectFacts) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.connectFacts = &facts
+}
+
+// ConnectFactsSet reports the facts last set, nil when none were.
+func (h *Host) ConnectFactsSet() *contracts.ConnectFacts {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.connectFacts
+}
+
+// SetPlatformFeatures sets what PlatformFeatures answers; nil is not known.
+func (h *Host) SetPlatformFeatures(features []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.features = slices.Clone(features)
+}
+
+// PlatformFeatures answers what SetPlatformFeatures set.
+func (h *Host) PlatformFeatures() ([]string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.features == nil {
+		return nil, false
+	}
+	return slices.Clone(h.features), true
+}
+
+// SetConversationStatus sets one conversation's status; an unset id is unknown.
+func (h *Host) SetConversationStatus(conversationID string, status contracts.ConversationStatus) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.statuses[conversationID] = status
+}
+
+// RefuseStatuses makes every status call answer err (nil answers again).
+func (h *Host) RefuseStatuses(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.statusErr = err
+}
+
+// ConversationStatuses answers what was set, unknown for the rest.
+func (h *Host) ConversationStatuses(_ context.Context, conversationIDs []string) (map[string]contracts.ConversationStatus, error) {
+	if len(conversationIDs) > contracts.ConversationStatusMaxIDs {
+		return nil, contracts.ErrTooManyConversations
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.statusErr != nil {
+		return nil, h.statusErr
+	}
+	out := make(map[string]contracts.ConversationStatus, len(conversationIDs))
+	for _, id := range conversationIDs {
+		status, ok := h.statuses[id]
+		if !ok {
+			status = contracts.StatusUnknown
+		}
+		out[id] = status
+	}
+	return out, nil
 }

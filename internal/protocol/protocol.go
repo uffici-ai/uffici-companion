@@ -35,6 +35,9 @@ type Hello struct {
 	ConnectionID     string      `json:"connectionId"`
 	HeartbeatSeconds int         `json:"heartbeatSeconds"`
 	Limits           HelloLimits `json:"limits"`
+	// PlatformFeatures is the gateway's feature list (#3420); absent from an
+	// older gateway, which the companion reads as an empty list.
+	PlatformFeatures []string `json:"platformFeatures,omitempty"`
 }
 
 // HelloLimits are the bounds the gateway enforces on this connection's posts.
@@ -225,11 +228,42 @@ type TicketResponse struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// ConversationTicketResponse answers a conversation-ticket mint.
-type ConversationTicketResponse struct {
+// ConnectTicketResponse answers a connection-ticket mint (#3420): the ticket,
+// and the organization the agent works in — absent from an older gateway.
+type ConnectTicketResponse struct {
 	Ticket         string    `json:"ticket"`
 	ExpiresAt      time.Time `json:"expiresAt"`
-	ConversationID string    `json:"conversationId"`
+	OrganizationID string    `json:"organizationId,omitempty"`
+}
+
+// ConversationTicketResponse answers a conversation-ticket mint. The
+// organization and the platform's feature list ride it too (#3420), because a
+// transfer between organizations does not disconnect a companion.
+type ConversationTicketResponse struct {
+	Ticket           string    `json:"ticket"`
+	ExpiresAt        time.Time `json:"expiresAt"`
+	ConversationID   string    `json:"conversationId"`
+	OrganizationID   string    `json:"organizationId,omitempty"`
+	PlatformFeatures []string  `json:"platformFeatures,omitempty"`
+}
+
+// ReconcileTicketRequest is `POST /v1/tickets/reconcile`'s body (#3420); the
+// answer is a TicketResponse.
+type ReconcileTicketRequest struct {
+	InstanceID string `json:"instanceId"`
+}
+
+// ConversationStatusMaxIDs bounds one status call (#3420).
+const ConversationStatusMaxIDs = 200
+
+// ConversationStatusRequest is `POST /v1/reconcile/conversations/status`'s body.
+type ConversationStatusRequest struct {
+	ConversationIDs []string `json:"conversationIds"`
+}
+
+// ConversationStatusResponse answers a status call: one status per id asked.
+type ConversationStatusResponse struct {
+	Statuses map[string]string `json:"statuses"`
 }
 
 // ── The control plane ───────────────────────────────────────────────────────
@@ -279,6 +313,37 @@ type ReadResponse struct {
 	// forwards the context's Card block — the platform composed it — and never
 	// reads this; it is decoded so the struct matches the contract.
 	Card *CardRead `json:"card,omitempty"`
+	// ChannelSend names a conversation whose channel will not send a free-form
+	// reply right now (#3179) — its send window closed, or the channel refuses —
+	// with the class and the sentence the agent relays. On the entries read only,
+	// absent whenever the channel sends.
+	ChannelSend *ChannelSend `json:"channelSend,omitempty"`
+	// PersonRequested names a conversation whose correspondent sent the
+	// binding's handoff phrase (#3190) — they asked for a person and members were
+	// alerted — with the class and the sentence the agent relays. On the entries
+	// read only, until a member takes the conversation over.
+	PersonRequested *PersonRequested `json:"personRequested,omitempty"`
+}
+
+// PersonRequested is a correspondent's request for a person: the transport,
+// when the phrase landed, the class (always "person_requested") and the
+// instruction.
+type PersonRequested struct {
+	Channel     string `json:"channel"`
+	RequestedAt string `json:"requestedAt"`
+	Class       string `json:"class"`
+	Instruction string `json:"instruction"`
+}
+
+// ChannelSend is a closed send window: the transport, the verdict
+// ("template-only" or "block"), when the window closed (absent for a channel
+// with none), the class (always "window_closed") and the instruction.
+type ChannelSend struct {
+	Channel     string `json:"channel"`
+	Verdict     string `json:"verdict"`
+	ClosesAt    string `json:"closesAt,omitempty"`
+	Class       string `json:"class"`
+	Instruction string `json:"instruction"`
 }
 
 // CardRead is a read's card: `state` is "ok" with every other field, or

@@ -29,15 +29,17 @@ type Uploaded struct {
 // answering: stat, the type from the file's first bytes, the CRC32C streamed, a
 // grant for exactly that size and checksum, the bytes with tus, the completion.
 func (e *Engine) Upload(ctx context.Context, requestID string, ask UploadRequest) (Uploaded, error) {
-	if _, known := e.host.ConversationOf(requestID); !known {
-		return Uploaded{}, contracts.ErrUnknownRequest
+	_, in, err := e.scopeOf(requestID)
+	if err != nil {
+		return Uploaded{}, err
 	}
 	ctx, end := e.begin(ctx, requestID)
 	defer end()
 
 	// The check, for the refusal's reason; then the act, through the root — a
 	// directory swapped for a link in between leads nowhere outside.
-	resolved, err := e.ws.Resolve(ask.LocalPath)
+	// With folders, relative to the conversation's folder and never outside it.
+	resolved, err := e.resolveIn(in, ask.LocalPath)
 	if err != nil {
 		return Uploaded{}, err
 	}

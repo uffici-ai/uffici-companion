@@ -52,6 +52,12 @@ type Script struct {
 	Results map[string]ScriptResult `json:"results,omitempty"`
 	// Memory scripts the agent's memory (#2385); nil is a working memory.
 	Memory *ScriptMemory `json:"memory,omitempty"`
+	// OrganizationID is the organization the connect and conversation tickets
+	// answer (#3420); empty is not known.
+	OrganizationID string `json:"organizationId,omitempty"`
+	// PlatformFeatures is the platform's feature list PlatformFeatures answers
+	// from the start (#3420); nil is the empty list.
+	PlatformFeatures []string `json:"platformFeatures,omitempty"`
 }
 
 // ScriptMemory scripts the agent's memory (#2385).
@@ -404,7 +410,10 @@ func (s *Script) Validate() error {
 			if step.Reason == "" {
 				return fmt.Errorf("fixture: step %d rings with no reason", i)
 			}
-			if step.CauseEntry != "" && !conversation.hasEntry(step.CauseEntry) &&
+			if step.CauseEntry == "" {
+				return fmt.Errorf("fixture: step %d rings with no cause entry", i)
+			}
+			if !conversation.hasEntry(step.CauseEntry) &&
 				!appended[step.Conversation][step.CauseEntry] {
 				return fmt.Errorf("fixture: step %d names cause entry %q, which is neither in conversation %q nor appended by an earlier step", i, step.CauseEntry, step.Conversation)
 			}

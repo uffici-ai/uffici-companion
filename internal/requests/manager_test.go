@@ -1472,3 +1472,63 @@ func TestTheBriefCarriesTheReadsChangedLevels(t *testing.T) {
 		t.Fatalf("the brief carried %+v, want %+v", r.sink.briefs, changed)
 	}
 }
+
+// A request for a person (#3190) rides the read into the brief one to one.
+func TestTheBriefCarriesTheReadsPersonRequest(t *testing.T) {
+	r := newRig(t, Options{})
+	r.manager.Attach("conn-1", r.sink, 4000)
+	person := &contracts.PersonRequested{
+		Channel: "whatsapp", RequestedAt: "2026-11-24T09:00:00Z", Class: "person_requested", Instruction: "A member will take over.",
+	}
+	r.host.SetPersonRequested("conv_1", person)
+	r.ring(t, "req_1", "c0001", "c0003")
+	if err := r.manager.OnAck(context.Background(), "conn-1", "req_1", AckAccepted, SessionResumed); err != nil {
+		t.Fatalf("OnAck: %v", err)
+	}
+	if len(r.sink.briefs) != 1 || !reflect.DeepEqual(r.sink.briefs[0].PersonRequested, person) {
+		t.Fatalf("the brief carried %+v, want %+v", r.sink.briefs, person)
+	}
+}
+
+// The platform's feature list (#3420) is read from the host at EVERY brief: empty
+// — never nil — while the host knows none, and a list the host learns between two
+// rings reaches the next brief, values the companion does not know included.
+func TestEveryBriefCarriesTheHostsPlatformFeatures(t *testing.T) {
+	r := newRig(t, Options{})
+	r.ring(t, "req_1", "c0001", "c0002")
+	r.host.SetPlatformFeatures([]string{"x"})
+	r.ring(t, "req_2", "c0002", "c0003")
+	r.host.SetPlatformFeatures([]string{"approvals", "not-a-value-anyone-knows"})
+	r.ring(t, "req_3", "c0003", "c0004")
+	if len(r.sink.briefs) != 3 {
+		t.Fatalf("%d brief(s), want 3", len(r.sink.briefs))
+	}
+	first := r.sink.briefs[0].PlatformFeatures
+	if first == nil || len(first) != 0 {
+		t.Fatalf("a host that knows no list briefed %#v, want an empty list", first)
+	}
+	if got := r.sink.briefs[1].PlatformFeatures; !reflect.DeepEqual(got, []string{"x"}) {
+		t.Fatalf("the second brief carried %#v, want [x]", got)
+	}
+	if got := r.sink.briefs[2].PlatformFeatures; !reflect.DeepEqual(got, []string{"approvals", "not-a-value-anyone-knows"}) {
+		t.Fatalf("the third brief carried %#v, want the list the host learned", got)
+	}
+}
+
+// A closed send window (#3179) rides the read into the brief one to one — the
+// companion decides nothing about it.
+func TestTheBriefCarriesTheReadsClosedSendWindow(t *testing.T) {
+	r := newRig(t, Options{})
+	r.manager.Attach("conn-1", r.sink, 4000)
+	send := &contracts.ChannelSend{
+		Channel: "whatsapp", Verdict: "template-only", Class: "window_closed", Instruction: "Your reply will be held.",
+	}
+	r.host.SetChannelSend("conv_1", send)
+	r.ring(t, "req_1", "c0001", "c0003")
+	if err := r.manager.OnAck(context.Background(), "conn-1", "req_1", AckAccepted, SessionResumed); err != nil {
+		t.Fatalf("OnAck: %v", err)
+	}
+	if len(r.sink.briefs) != 1 || !reflect.DeepEqual(r.sink.briefs[0].ChannelSend, send) {
+		t.Fatalf("the brief carried %+v, want %+v", r.sink.briefs, send)
+	}
+}

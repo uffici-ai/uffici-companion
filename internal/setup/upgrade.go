@@ -64,6 +64,9 @@ type UpgradeOptions struct {
 	RunningVersion func(ctx context.Context) (string, bool)
 	// RestartTimeout bounds the harness restart; zero is DefaultRestartTimeout.
 	RestartTimeout time.Duration
+	// PendingWait bounds the wait for a new version 2 plugin's hello or its
+	// rollback; zero is DefaultPendingWait.
+	PendingWait time.Duration
 	// RestartHarness is the person's say on restarting the harness (#2278);
 	// Confirm asks when that is RestartAsk. Nil Confirm is a run with no
 	// terminal: the harness is not restarted.
@@ -95,7 +98,7 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 	if errors.Is(err, ErrNoRecord) {
 		say("uffici upgrade: this machine has no setup record (%s), so there is nothing to read the harness and the agents host from.", filepath.Join(opts.CompanionHome, RecordFile))
 		say("Run the setup line once — it keeps the agent key and pairs nothing — and upgrade from then on:")
-		say("  uffici setup --no-pair --harness <your harness, e.g. hermes> --gateway-url <your agents host>")
+		say("  uffici setup --no-pair --harness <the kind your portal's install line names> --gateway-url <your agents host>")
 		return ExitConfig
 	}
 	if err != nil {
@@ -131,9 +134,18 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 	}
 
 	var plugin pluginState
-	if record.Harness != "" {
-		plugin.repo = "uffici-for-" + record.Harness
+	switch {
+	case record.IsPluginProcess() && record.PluginSource == PluginSourceDir:
+		// A plugin set up from a local folder is a development build's: no
+		// release to move it to (#3254 requirement 4).
+		say("plugin     set up from the local folder %s — upgrade leaves it alone", record.PluginPath)
+	case record.Harness != "":
+		plugin.repo = PluginRepoPrefix + record.Harness
 		plugin.installed = installedPluginVersion(record)
+		if record.IsPluginProcess() {
+			plugin.repo = PluginRepoPrefix + record.Plugin
+			plugin.installed = record.PluginVersion
+		}
 		// One train: a pinned companion pins the plugin too, unless the plugin
 		// was pinned on its own — the same rule setup follows.
 		pluginPin := NonEmpty(opts.PluginVersion, opts.Version)
@@ -146,6 +158,19 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 			say("uffici upgrade: %v", err)
 			return ExitConfig
 		}
+		// A version this machine rolled back is not tried again until the target
+		// changes (#3254 requirement 19), whoever named it.
+		if plugin.move && record.IsPluginProcess() && record.RolledBackPluginVersion != "" &&
+			strings.TrimPrefix(plugin.target, "v") == record.RolledBackPluginVersion {
+			say("plugin %s was rolled back on this machine after it failed to start; upgrade skips it until another version is named", plugin.target)
+			plugin.move = false
+		}
+	}
+	// 🔴 A machine running a plugin that is its own process never moves its
+	// companion below the first release that knows one (#3254 requirement 21).
+	if record.IsPluginProcess() && companionMove && !knowsPluginProcess(companionTarget) {
+		say("uffici upgrade: this machine runs a plugin that is its own process, which uffici %s cannot run (it needs %s or newer) — nothing was changed", companionTarget, PluginProcessSince)
+		return ExitConfig
 	}
 
 	// 🔴 The new binary was started with --version pinned to what it should
@@ -168,7 +193,7 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 	if stale != "" {
 		say("           the service still runs %s — it will be restarted", stale)
 	}
-	if record.Harness != "" {
+	if plugin.repo != "" {
 		say("plugin     %s", describeMove(NonEmpty(plugin.installed, "not installed"), plugin.target, plugin.move))
 	}
 	if opts.Check {
@@ -220,7 +245,7 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 			return ExitOK
 		}
 		args := []string{"upgrade", "--home", opts.CompanionHome, "--version", companionTarget, "--from-version", opts.Current}
-		if record.Harness != "" {
+		if plugin.repo != "" {
 			args = append(args, "--plugin-version", plugin.target)
 		}
 		// The person's say travels with the handover; the new binary asks on the
@@ -239,6 +264,12 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 	}
 
 	// ── The plugin, its settings, and the restarts ──────────────────────────
+	companionChanged := opts.FromVersion != "" || stale != ""
+	if record.IsPluginProcess() {
+		return upgradePluginProcess(ctx, opts, record, plugin, upgradeChanges{
+			companion: companionChanged, gateway: gatewayChanged, gatewayURL: gateway,
+		}, do, out)
+	}
 	setupOpts := Options{
 		Harness: record.Harness, HarnessHome: record.HarnessHome, GatewayURL: gateway,
 		PluginVersion: plugin.target, DryRun: opts.DryRun,
@@ -253,7 +284,6 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 	// rewritten too, so it names this binary and this agents host — and a new
 	// agents host alone rewrites it. FIRST, so a plugin step that fails cannot
 	// leave the old daemon running.
-	companionChanged := opts.FromVersion != "" || stale != ""
 	switch {
 	case (companionChanged || gatewayChanged) && record.Service:
 		if err := installService(ctx, setupOpts, do); err != nil {
@@ -480,6 +510,16 @@ func (c RestartChoice) Flags() []string {
 // and --no-restart-harness (#2278).
 const RestartFlagsSince = "0.6.0"
 
+// knowsPluginProcess reports whether a release's binary runs a version 2
+// plugin (#3254 requirement 21). A prerelease of that release counts: the
+// train's development and candidate builds carry the same code.
+func knowsPluginProcess(version string) bool {
+	v, ok := parseVersion(version)
+	since, _ := parseVersion(PluginProcessSince)
+	since[3] = 0
+	return ok && compareVersions(v, since) >= 0
+}
+
 // knowsRestartFlags reports whether a release's binary parses the restart flags.
 func knowsRestartFlags(version string) bool {
 	v, ok := parseVersion(version)
@@ -565,7 +605,7 @@ type harnessRestart struct {
 // the manifest declares both the command and the service it restarts, that
 // service is installed AND running for this user, and the plugin went into the
 // harness's DEFAULT home. A harness run by hand has no service to restart, and
-// its restart command may then start it in the foreground — Hermes's does —
+// its restart command may then start it in the foreground (#2278) —
 // which would hang this run; a non-default home is served by a differently
 // named service the manifest cannot know. There, a yes prints what to run and
 // waits for the person to say it is done.

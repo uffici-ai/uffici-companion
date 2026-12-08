@@ -2,131 +2,635 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://uffici.ai/companion/plugin/v1/manifest.schema.json",
   "title": "Uffici plugin install manifest",
-  "description": "What `uffici setup` needs to install a plugin into its harness: where the harness keeps plugins, how to enable one, which configuration keys to set, and which environment the plugin reads. Carried at the top of every plugin release tarball as `uffici-plugin.json`. The companion holds no per-harness branch of its own: everything harness-specific is here, and a field the companion does not know is refused rather than ignored, because an ignored field would silently skip an install step.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "manifestVersion",
-    "harness",
-    "name",
-    "pluginDir",
-    "homeEnv",
-    "defaultHome",
-    "enable",
-    "env",
-    "restart"
-  ],
-  "properties": {
-    "manifestVersion": { "const": 1 },
-    "harness": {
-      "description": "The harness kind, as the portal names it (`hermes`). The plugin's repository is `uffici-for-<harness>`.",
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9-]{1,31}$"
+  "description": "What `uffici setup` needs to install a plugin, in one of two versions told apart by `manifestVersion`. Carried at the top of every plugin release asset as `uffici-plugin.json`. The companion holds no per-harness branch of its own: everything harness-specific is here, and a field the companion does not know is refused rather than ignored, because an ignored field would silently skip an install step.",
+  "oneOf": [
+    {
+      "title": "Version 1: a plugin that lives inside its harness",
+      "description": "What `uffici setup` needs to install a plugin into its harness: where the harness keeps plugins, how to enable one, which configuration keys to set, and which environment the plugin reads. Carried at the top of every plugin release tarball as `uffici-plugin.json`. The companion holds no per-harness branch of its own: everything harness-specific is here, and a field the companion does not know is refused rather than ignored, because an ignored field would silently skip an install step.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifestVersion",
+        "harness",
+        "name",
+        "pluginDir",
+        "homeEnv",
+        "defaultHome",
+        "enable",
+        "env",
+        "restart"
+      ],
+      "properties": {
+        "manifestVersion": {
+          "const": 1
+        },
+        "harness": {
+          "description": "The harness kind, as the portal names it (`hermes`). The plugin's repository is `uffici-for-<harness>`.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,31}$"
+        },
+        "name": {
+          "description": "The plugin's name in the harness's own registry — what `enable` names.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "version": {
+          "description": "Stamped by the release from its tag; `0.0.0` in the tracked file.",
+          "type": "string",
+          "minLength": 1
+        },
+        "pluginDir": {
+          "description": "Where the tarball's plugin directory is copied, relative to the harness home: at least two segments, none starting with a dot, and the last one the plugin's name — so a bad manifest can never name the harness's whole plugin folder.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$"
+        },
+        "workspace": {
+          "description": "Optional. The directory the companion moves files in and out of for this harness, relative to the harness home: one or more segments, none starting with a dot. `uffici setup` records it, and the companion uses it unless UFFICI_WORKSPACE is set; absent, the companion's own home holds the workspace. A harness that must be told to read files there is told through `config`, like any other setting.",
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+        },
+        "homeEnv": {
+          "description": "The environment variable naming the harness home (`HERMES_HOME`).",
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "defaultHome": {
+          "description": "The harness home when the variable is unset; a leading `~` is the user's home.",
+          "type": "string",
+          "minLength": 1
+        },
+        "enable": {
+          "description": "The command that enables the plugin, as argv. Its first word must be on the PATH.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "configSet": {
+          "description": "The argv prefix that sets one configuration key; the key and value are appended.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "config": {
+          "description": "Configuration keys the harness must carry for the plugin to run.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "value"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1
+              },
+              "note": {
+                "description": "A sentence setup prints after setting the key: what it changes beyond this plugin — a key that is the whole harness's, not one platform's, says so here.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            }
+          }
+        },
+        "envPath": {
+          "description": "An argv that prints the path of the harness's environment file. When absent, `envFile` under the harness home is used.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "envFile": {
+          "description": "The environment file's name under the harness home, when `envPath` is absent or fails. Default `.env`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "env": {
+          "description": "The variables the plugin reads, with `${wireSocket}`, `${wireTokenFile}`, `${companionHome}` and `${home}` substituted by the companion.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^UFFICI_[A-Z0-9_]+$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "restart": {
+          "description": "One sentence the person is told after the install, saying how to make the harness load the plugin.",
+          "type": "string",
+          "minLength": 1
+        },
+        "restartCommand": {
+          "description": "The argv that restarts the harness when it runs as a service, which `uffici upgrade` runs after installing a new plugin. It must return once the restart is done. It runs only when `restartService` names a service definition that exists on this machine and the harness home is `defaultHome`; otherwise the person is told `restart`, because a restart command for a harness run by hand may start it in the foreground.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "restartService": {
+          "description": "The harness's own service definition for `defaultHome`, per service manager: the systemd user unit's name (without `.service`) and the launchd agent's label. Its file existing is what makes `restartCommand` safe to run.",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "systemd": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9@._-]+$"
+            },
+            "launchd": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]+$"
+            }
+          }
+        }
+      },
+      "dependentRequired": {
+        "restartCommand": [
+          "restartService"
+        ],
+        "restartService": [
+          "restartCommand"
+        ]
+      }
     },
-    "name": {
-      "description": "The plugin's name in the harness's own registry — what `enable` names.",
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 64
-    },
-    "version": {
-      "description": "Stamped by the release from its tag; `0.0.0` in the tracked file.",
-      "type": "string",
-      "minLength": 1
-    },
-    "pluginDir": {
-      "description": "Where the tarball's plugin directory is copied, relative to the harness home: at least two segments, none starting with a dot, and the last one the plugin's name — so a bad manifest can never name the harness's whole plugin folder.",
-      "type": "string",
-      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$"
-    },
-    "workspace": {
-      "description": "Optional. The directory the companion moves files in and out of for this harness, relative to the harness home: one or more segments, none starting with a dot. `uffici setup` records it, and the companion uses it unless UFFICI_WORKSPACE is set; absent, the companion's own home holds the workspace. A harness that must be told to read files there is told through `config`, like any other setting.",
-      "type": "string",
-      "maxLength": 255,
-      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
-    },
-    "homeEnv": {
-      "description": "The environment variable naming the harness home (`HERMES_HOME`).",
-      "type": "string",
-      "pattern": "^[A-Z][A-Z0-9_]*$"
-    },
-    "defaultHome": {
-      "description": "The harness home when the variable is unset; a leading `~` is the user's home.",
-      "type": "string",
-      "minLength": 1
-    },
-    "enable": {
-      "description": "The command that enables the plugin, as argv. Its first word must be on the PATH.",
-      "type": "array",
-      "minItems": 1,
-      "items": { "type": "string", "minLength": 1 }
-    },
-    "configSet": {
-      "description": "The argv prefix that sets one configuration key; the key and value are appended.",
-      "type": "array",
-      "minItems": 1,
-      "items": { "type": "string", "minLength": 1 }
-    },
-    "config": {
-      "description": "Configuration keys the harness must carry for the plugin to run.",
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["key", "value"],
-        "properties": {
-          "key": { "type": "string", "minLength": 1 },
-          "value": { "type": "string", "minLength": 1 },
-          "note": {
-            "description": "A sentence setup prints after setting the key: what it changes beyond this plugin — a key that is the whole harness's, not one platform's, says so here.",
+    {
+      "title": "Version 2: a plugin that is its own process",
+      "description": "A plugin the companion starts, supervises and upgrades itself, in an environment the companion builds from nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifestVersion",
+        "harness",
+        "name",
+        "version",
+        "requires",
+        "install",
+        "run",
+        "notice",
+        "instanceHome"
+      ],
+      "properties": {
+        "manifestVersion": {
+          "const": 2
+        },
+        "harness": {
+          "description": "The harness kind this asset is for, as the portal names it; equal to `uffici setup --harness`.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,31}$"
+        },
+        "name": {
+          "description": "The plugin's repository name; `uffici setup --plugin <p>` installs only a manifest named after `<p>`'s repository.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,63}$"
+        },
+        "version": {
+          "description": "Stamped by the release from its tag; `0.0.0` in the tracked file.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "requires": {
+          "description": "Programs that must already be on the machine: each looked up on the search path of the person running setup, run as `<path> <versionArgv…>`, and the first dotted number it prints compared with `minVersion`.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tool",
+              "minVersion",
+              "versionArgv"
+            ],
+            "properties": {
+              "tool": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+              },
+              "minVersion": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+){0,3}$"
+              },
+              "versionArgv": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              }
+            }
+          }
+        },
+        "preflight": {
+          "description": "Optional. What the plugin can check about the machine before any pairing code is looked at, run from the verified asset with nothing installed; its command may carry `${pluginDir}` alone.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command"
+          ],
+          "properties": {
+            "command": {
+              "description": "The argv, never through a shell. Its first word is the bare name of a `requires` tool or a path inside the plugin directory; `${pluginDir}`, `${dataDir}`, `${instanceHome}` and `${workspace}` are substituted.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "failures": {
+              "description": "One sentence per exit code (a decimal string, 1 to 255), printed when the step exits with that code.",
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            }
+          }
+        },
+        "install": {
+          "description": "Ordered steps run at setup with the version's plugin directory as working directory.",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "description": "One install step.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "command"
+            ],
+            "properties": {
+              "command": {
+                "description": "The argv, never through a shell. Its first word is the bare name of a `requires` tool or a path inside the plugin directory; `${pluginDir}`, `${dataDir}`, `${instanceHome}` and `${workspace}` are substituted.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "failures": {
+                "description": "One sentence per exit code (a decimal string, 1 to 255), printed when the step exits with that code.",
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        },
+        "signIn": {
+          "description": "Optional. The step that signs the plugin's harness in; `uffici sign-in` runs it again at any later time.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command"
+          ],
+          "properties": {
+            "command": {
+              "description": "The argv, never through a shell. Its first word is the bare name of a `requires` tool or a path inside the plugin directory; `${pluginDir}`, `${dataDir}`, `${instanceHome}` and `${workspace}` are substituted.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "failures": {
+              "description": "One sentence per exit code (a decimal string, 1 to 255), printed when the step exits with that code.",
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            }
+          }
+        },
+        "signInNotice": {
+          "description": "Optional. The path, inside the asset, of a text file printed before `signIn`.",
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+        },
+        "signInCommandHint": {
+          "description": "Optional. One to four lines `uffici sign-in --print-command` prints: commands the person may run themselves.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 300
+            "maxLength": 500
+          }
+        },
+        "refuseHomeUnder": {
+          "description": "Optional. Absolute directories, per operating system, under which the companion's home, workspace, the plugin's data directory and its instance home must not sit.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "linux": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "pattern": "^/",
+                "maxLength": 1024
+              }
+            },
+            "darwin": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "pattern": "^/",
+                "maxLength": 1024
+              }
+            }
+          }
+        },
+        "doctor": {
+          "description": "Optional. A check `uffici doctor` runs and reports.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command"
+          ],
+          "properties": {
+            "command": {
+              "description": "The argv, never through a shell. Its first word is the bare name of a `requires` tool or a path inside the plugin directory; `${pluginDir}`, `${dataDir}`, `${instanceHome}` and `${workspace}` are substituted.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "failures": {
+              "description": "One sentence per exit code (a decimal string, 1 to 255), printed when the step exits with that code.",
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            }
+          }
+        },
+        "run": {
+          "description": "The plugin process the companion starts and supervises.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command",
+            "env",
+            "passEnv"
+          ],
+          "properties": {
+            "command": {
+              "description": "The argv, never through a shell. Its first word is the bare name of a `requires` tool or a path inside the plugin directory; `${pluginDir}`, `${dataDir}`, `${instanceHome}` and `${workspace}` are substituted.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "env": {
+              "description": "Variables the plugin process gets, values rendered; never PATH, a pass-through name, or a name beginning UFFICI_.",
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+                "not": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "PATH",
+                        "HOME",
+                        "USER",
+                        "LOGNAME",
+                        "LANG",
+                        "LC_ALL",
+                        "LC_CTYPE",
+                        "TZ",
+                        "TMPDIR",
+                        "TERM",
+                        "HTTPS_PROXY",
+                        "HTTP_PROXY",
+                        "NO_PROXY",
+                        "SSL_CERT_FILE",
+                        "NODE_EXTRA_CA_CERTS"
+                      ]
+                    },
+                    {
+                      "pattern": "^UFFICI_"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "passEnv": {
+              "description": "Despite its place, governs every step this manifest runs (`preflight`, `install`, `signIn`, `doctor`, `run`): the names, from the companion's permitted list, passed through when set.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "HOME",
+                  "USER",
+                  "LOGNAME",
+                  "LANG",
+                  "LC_ALL",
+                  "LC_CTYPE",
+                  "TZ",
+                  "TMPDIR",
+                  "TERM",
+                  "HTTPS_PROXY",
+                  "HTTP_PROXY",
+                  "NO_PROXY",
+                  "SSL_CERT_FILE",
+                  "NODE_EXTRA_CA_CERTS"
+                ]
+              }
+            }
+          }
+        },
+        "notice": {
+          "description": "The path, inside the asset, of a text file setup prints and asks the person to confirm before pairing.",
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+        },
+        "instanceHome": {
+          "description": "The plugin's instance home, relative to the companion's home; never hidden, never leaving it.",
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+        },
+        "confinesCommands": {
+          "description": "Optional, default false: the plugin's statement that it confines every command its harness runs. Recorded, not read by setup.",
+          "type": "boolean"
+        },
+        "settings": {
+          "description": "Optional. The closed list of the harness's settings a person may change on the agent's page: at most 16, each an `enum` or a `pathList`, keys unique.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "type",
+                  "values",
+                  "default",
+                  "group",
+                  "restart"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[a-z][A-Za-z0-9]{0,31}(\\.[a-z][A-Za-z0-9]{0,31}){0,2}$"
+                  },
+                  "type": {
+                    "const": "enum"
+                  },
+                  "values": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+                    }
+                  },
+                  "default": {
+                    "description": "One of `values`.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,64}$"
+                  },
+                  "group": {
+                    "enum": [
+                      "general",
+                      "advanced"
+                    ]
+                  },
+                  "restart": {
+                    "description": "Every setting takes effect by the plugin restarting its harness.",
+                    "const": true
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "type",
+                  "maxItems",
+                  "default",
+                  "group",
+                  "restart"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[a-z][A-Za-z0-9]{0,31}(\\.[a-z][A-Za-z0-9]{0,31}){0,2}$"
+                  },
+                  "type": {
+                    "const": "pathList"
+                  },
+                  "maxItems": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8
+                  },
+                  "default": {
+                    "description": "At most `maxItems` absolute paths of at most 512 bytes each.",
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^/",
+                      "maxLength": 512
+                    }
+                  },
+                  "group": {
+                    "enum": [
+                      "general",
+                      "advanced"
+                    ]
+                  },
+                  "restart": {
+                    "description": "Every setting takes effect by the plugin restarting its harness.",
+                    "const": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "denyRoots": {
+          "description": "Optional. Folders under the person's home the harness keeps credentials in.",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "pattern": "^~/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
           }
         }
       }
-    },
-    "envPath": {
-      "description": "An argv that prints the path of the harness's environment file. When absent, `envFile` under the harness home is used.",
-      "type": "array",
-      "minItems": 1,
-      "items": { "type": "string", "minLength": 1 }
-    },
-    "envFile": {
-      "description": "The environment file's name under the harness home, when `envPath` is absent or fails. Default `.env`.",
-      "type": "string",
-      "minLength": 1
-    },
-    "env": {
-      "description": "The variables the plugin reads, with `${wireSocket}`, `${wireTokenFile}`, `${companionHome}` and `${home}` substituted by the companion.",
-      "type": "object",
-      "propertyNames": { "pattern": "^UFFICI_[A-Z0-9_]+$" },
-      "additionalProperties": { "type": "string" }
-    },
-    "restart": {
-      "description": "One sentence the person is told after the install, saying how to make the harness load the plugin.",
-      "type": "string",
-      "minLength": 1
-    },
-    "restartCommand": {
-      "description": "The argv that restarts the harness when it runs as a service, which `uffici upgrade` runs after installing a new plugin. It must return once the restart is done. It runs only when `restartService` names a service definition that exists on this machine and the harness home is `defaultHome`; otherwise the person is told `restart`, because a restart command for a harness run by hand may start it in the foreground.",
-      "type": "array",
-      "minItems": 1,
-      "items": { "type": "string", "minLength": 1 }
-    },
-    "restartService": {
-      "description": "The harness's own service definition for `defaultHome`, per service manager: the systemd user unit's name (without `.service`) and the launchd agent's label. Its file existing is what makes `restartCommand` safe to run.",
-      "type": "object",
-      "additionalProperties": false,
-      "minProperties": 1,
-      "properties": {
-        "systemd": { "type": "string", "pattern": "^[A-Za-z0-9@._-]+$" },
-        "launchd": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" }
-      }
     }
-  },
-  "dependentRequired": {
-    "restartCommand": ["restartService"],
-    "restartService": ["restartCommand"]
-  }
+  ]
 }

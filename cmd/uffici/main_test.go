@@ -634,3 +634,33 @@ func TestAnUnknownCommandIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestSignInCommandRefusals(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"sign-in", "--nonsense"}, &out, &errOut); code != 2 {
+		t.Fatalf("exit %d, want 2", code)
+	}
+	if code := run([]string{"sign-in", "extra"}, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "unexpected argument") {
+		t.Fatalf("exit %d:\n%s", code, errOut.String())
+	}
+	home := t.TempDir()
+	out.Reset()
+	if code := run([]string{"sign-in", "--home", home, "--print-command"}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "nothing to sign in") {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	if code := run([]string{"sign-in", "--home", "relative"}, &out, &errOut); code != 2 {
+		t.Fatalf("a relative home: exit %d", code)
+	}
+}
+
+func TestSetupPluginFlags(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"setup", "--plugin", "../x", "--harness", "example", "--no-pair", "--home", t.TempDir()}, &out, &errOut); code != 2 {
+		t.Fatalf("a plugin name that is not a repository name: exit %d", code)
+	}
+	errOut.Reset()
+	if code := run([]string{"setup", "--plugin", "kit", "--plugin-dir", t.TempDir(), "--harness", "example", "--no-pair", "--home", t.TempDir()}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "carries no uffici-plugin.json") {
+		// A test binary is a development build: the folder is read, and refused.
+		t.Fatalf("--plugin-dir on a development build: exit %d\n%s%s", code, out.String(), errOut.String())
+	}
+}
