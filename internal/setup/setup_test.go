@@ -483,7 +483,11 @@ func TestPlanServicePerOS(t *testing.T) {
 	for _, argv := range linux.commands {
 		linuxCommands = append(linuxCommands, strings.Join(argv, " "))
 	}
+	// 🔴 Lingering first (#3249 trial): without it systemd stops the user's manager,
+	// and the companion with it, when the last session closes, and never starts it
+	// at boot.
 	if want := []string{
+		"loginctl enable-linger",
 		"systemctl --user daemon-reload",
 		"systemctl --user enable " + ServiceLabel + ".service",
 		"systemctl --user restart " + ServiceLabel + ".service",
@@ -819,6 +823,22 @@ func TestRunRefusals(t *testing.T) {
 		r := newRig(t, goodManifest(), false)
 		r.runner.fail["systemctl --user daemon-reload"] = true
 		if code := Run(context.Background(), r.opts, r.out); code != ExitFailed || !strings.Contains(r.out.String(), "starting the service") {
+			t.Fatalf("exit %d:\n%s", code, r.out)
+		}
+	})
+	t.Run("lingering refused is told, and setup goes on (#3249 trial)", func(t *testing.T) {
+		r := newRig(t, goodManifest(), false)
+		r.runner.fail["loginctl enable-linger"] = true
+		code := Run(context.Background(), r.opts, r.out)
+		if code != ExitOK || !r.runner.ran("systemctl") ||
+			!strings.Contains(r.out.String(), "lingering was refused: run `sudo loginctl enable-linger $USER`") {
+			t.Fatalf("exit %d:\n%s", code, r.out)
+		}
+	})
+	t.Run("lingering granted says nothing about a refusal (#3512 review)", func(t *testing.T) {
+		r := newRig(t, goodManifest(), false)
+		code := Run(context.Background(), r.opts, r.out)
+		if code != ExitOK || !r.runner.ran("loginctl") || strings.Contains(r.out.String(), "sudo loginctl") {
 			t.Fatalf("exit %d:\n%s", code, r.out)
 		}
 	})

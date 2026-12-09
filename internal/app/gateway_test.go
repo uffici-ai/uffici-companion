@@ -620,6 +620,18 @@ func TestTheDoctorReportsAPluginThatCannotAnswer(t *testing.T) {
 		t.Fatalf("%d lines name the code:\n%s", lines, out.String())
 	}
 
+	// #3515: the plugin's word for which part drifted reaches the doctor's line,
+	// with the sentence saying what repairs it.
+	write(`{"ready":false,"reason":"drift","detail":"unknown_file","since":"2026-12-05T10:00:30Z"}`)
+	out = &syncBuffer{}
+	if code := Doctor(context.Background(), config, out); code != ExitMiss {
+		t.Fatalf("exit %d, want %d:\n%s", code, ExitMiss, out.String())
+	}
+	if !strings.Contains(out.String(), "not ready (drift: unknown_file)") ||
+		!strings.Contains(out.String(), "run uffici setup again") {
+		t.Fatalf("the drift line names no detail or no repair:\n%s", out.String())
+	}
+
 	write(`{"ready":true,"since":"2026-12-05T10:01:00Z"}`)
 	out = &syncBuffer{}
 	if code := Doctor(context.Background(), config, out); code != ExitOK || strings.Contains(out.String(), "not ready") {
@@ -634,7 +646,7 @@ func TestEveryStatusCodeHasADoctorSentence(t *testing.T) {
 			t.Errorf("no sentence for %s", code)
 		}
 	}
-	if line := describePluginStatus("unheard_of"); !strings.Contains(line, "unheard_of") {
+	if line := describePluginStatus("unheard_of", ""); !strings.Contains(line, "unheard_of") {
 		t.Fatalf("an unknown code reads %q", line)
 	}
 }

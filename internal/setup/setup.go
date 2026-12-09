@@ -157,7 +157,7 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	}
 
 	if !opts.NoService {
-		if err := installService(ctx, opts, do); err != nil {
+		if err := installService(ctx, opts, do, out); err != nil {
 			_, _ = fmt.Fprintf(out, "uffici setup: %v\n", err)
 			return ExitFailed
 		}
@@ -278,7 +278,7 @@ func NonEmpty(value, fallback string) string {
 	return value
 }
 
-func installService(ctx context.Context, opts Options, do func(string, func() error) error) error {
+func installService(ctx context.Context, opts Options, do func(string, func() error) error, out io.Writer) error {
 	plan, err := planService(opts.GOOS, opts.UserHome, opts.Binary, opts.GatewayURL, opts.CompanionHome, opts.UID, opts.Logs)
 	if err != nil {
 		return err
@@ -292,9 +292,18 @@ func installService(ctx context.Context, opts Options, do func(string, func() er
 		return fmt.Errorf("installing the service: %w", err)
 	}
 	for _, argv := range plan.commands {
-		optional := argv[0] == "launchctl" && argv[1] == "bootout"
-		if err := do("run "+strings.Join(argv, " "), func() error {
+		linger := argv[0] == LingerCommand[0] && argv[1] == LingerCommand[1]
+		optional := linger || (argv[0] == "launchctl" && argv[1] == "bootout")
+		what := "run " + strings.Join(argv, " ")
+		if linger {
+			what += " — keeps the companion running after you log out"
+		}
+		if err := do(what, func() error {
 			_, err := opts.Runner.Run(ctx, argv[0], argv[1:]...)
+			if err != nil && linger {
+				// Told only when it happened (#3512 review): setup goes on.
+				_, _ = fmt.Fprintln(out, lingerHint)
+			}
 			if err != nil && optional {
 				return nil
 			}

@@ -167,7 +167,7 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 			say("done: %s", what)
 			return nil
 		}
-		if err := installService(ctx, opts, do); err != nil {
+		if err := installService(ctx, opts, do, out); err != nil {
 			return fail(ExitFailed, "%v", err)
 		}
 	}

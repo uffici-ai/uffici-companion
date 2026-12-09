@@ -322,6 +322,11 @@ const FeatureConversationFolders = "conversationFolders"
 // companion its harness instance cannot answer, and why.
 const FeatureStatusReport = "statusReport"
 
+// FeatureStatusDetail says a `status.report` may carry `detail` (#3515): a
+// plugin sends the field only to a companion that announced this, because an
+// older companion's schema refuses it and the whole report with it.
+const FeatureStatusDetail = "statusDetail"
+
 // Cause is the recorded human cause a request answers.
 type Cause struct {
 	EntryID  string `json:"entryId"`

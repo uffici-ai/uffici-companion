@@ -139,6 +139,12 @@ func xmlEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
 }
 
+// LingerCommand keeps the user's systemd manager running with no session open.
+var LingerCommand = []string{"loginctl", "enable-linger"}
+
+// lingerHint is what the person runs when setup could not turn lingering on.
+const lingerHint = "lingering was refused: run `sudo loginctl enable-linger $USER` once, or the companion stops when you log out"
+
 // servicePlan is where the service file goes and what starts it, per OS.
 type servicePlan struct {
 	path     string
@@ -155,6 +161,13 @@ func planService(goos, userHome, binary, gatewayURL, companionHome, uid string, 
 			path:    filepath.Join(userHome, ".config", "systemd", "user", ServiceLabel+".service"),
 			content: SystemdUnit(binary, gatewayURL, companionHome, logs),
 			commands: [][]string{
+				// A user's systemd manager — and every user service with it — is stopped
+				// when that user's last session closes and is not started at boot,
+				// unless the user lingers (systemd-logind, `Linger=`). Without it the
+				// companion stops when the person who ran setup logs out (#3249 trial:
+				// root on a container, `Linger=no`). Optional: polkit may refuse it
+				// outside an active session, and setup goes on (LingerCommand's hint).
+				LingerCommand,
 				{"systemctl", "--user", "daemon-reload"},
 				{"systemctl", "--user", "enable", ServiceLabel + ".service"},
 				// restart, never `enable --now`: `--now` starts a stopped unit and

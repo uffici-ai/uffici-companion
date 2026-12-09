@@ -247,6 +247,10 @@ func TestInstallScriptFetchesVerifiesInstallsAndHandsOver(t *testing.T) {
 	if !strings.Contains(out, "fake-uffici setup --harness hermes --yes --no-pair") {
 		t.Fatalf("the hand-over lost its arguments:\n%s", out)
 	}
+	// The prefix is not on the PATH: the note gives the command to type (#3249 trial).
+	if !strings.Contains(out, "for example "+filepath.Join(prefix, "bin", "uffici")+" doctor") {
+		t.Fatalf("the note does not name the full command:\n%s", out)
+	}
 	if strings.Contains(out, "uffici-install.") {
 		t.Fatalf("the temporary directory leaked into the output (and probably onto disk):\n%s", out)
 	}

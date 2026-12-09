@@ -733,7 +733,7 @@ func (s *Surface) features() []string {
 		}
 	}
 	// `status.report` is the surface's own op, always served (#3255).
-	features = append(features, wire.FeatureStatusReport)
+	features = append(features, wire.FeatureStatusReport, wire.FeatureStatusDetail)
 	return features
 }
 

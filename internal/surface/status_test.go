@@ -473,3 +473,34 @@ func TestConversationFoldersAreAdvertisedOnlyBesideFiles(t *testing.T) {
 		}
 	}
 }
+
+// #3515: the plugin's word for which part of its instance drifted is kept for
+// the doctor, logged, and read back; a new detail under the same reason is a
+// change.
+func TestAStatusReportKeepsItsDetail(t *testing.T) {
+	r := newStatusRig(t)
+	conn := r.attach(t, testToken)
+	receive(t, conn)
+	waitStatus(t, r.surface, func(s PluginStatusReport) bool { return s.Reported && s.Ready }, "ready")
+
+	report(t, conn, "d1", map[string]any{"ready": false, "reason": wire.StatusDrift, "detail": "unknown_file"})
+	if status := r.surface.PluginStatus(); status.Reason != wire.StatusDrift || status.Detail != "unknown_file" {
+		t.Fatalf("PluginStatus is %+v", status)
+	}
+	if file := readStatusFile(t, r.stateDir); file["detail"] != "unknown_file" {
+		t.Fatalf("the state file holds %v", file)
+	}
+	if read, err := ReadPluginStatus(r.stateDir); err != nil || read.Detail != "unknown_file" {
+		t.Fatalf("read back %+v %v", read, err)
+	}
+	report(t, conn, "d2", map[string]any{"ready": false, "reason": wire.StatusDrift, "detail": "config_hash"})
+	warns := r.logs.lines("plugin not ready")
+	if len(warns) != 2 || warns[1]["detail"] != "config_hash" {
+		t.Fatalf("the not-ready lines are %v", warns)
+	}
+	// A detail that is not one word is refused by the schema, and changes nothing.
+	result := report(t, conn, "d3", map[string]any{"ready": false, "reason": wire.StatusDrift, "detail": "/root/x"})
+	if result["error"] == nil || r.surface.PluginStatus().Detail != "config_hash" {
+		t.Fatalf("a path detail was accepted: %v", result)
+	}
+}

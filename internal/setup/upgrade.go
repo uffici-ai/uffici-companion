@@ -286,7 +286,7 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 	// leave the old daemon running.
 	switch {
 	case (companionChanged || gatewayChanged) && record.Service:
-		if err := installService(ctx, setupOpts, do); err != nil {
+		if err := installService(ctx, setupOpts, do, out); err != nil {
 			return fail("%v", err)
 		}
 	case companionChanged:
@@ -321,7 +321,7 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 		return ExitOK
 	}
 	say("step: run uffici doctor")
-	code := opts.Doctor(ctx)
+	code := doctorAfterUpgrade(ctx, opts, say)
 
 	say("")
 	say("companion  %s", describeDone(NonEmpty(opts.FromVersion, opts.Current), opts.Current))

@@ -267,7 +267,7 @@ main() {
   say "installed $prefix/bin/uffici ($("$prefix/bin/uffici" -version 2>/dev/null || echo 'version unknown'))"
   case ":$PATH:" in
     *":$prefix/bin:"*) ;;
-    *) say "note: $prefix/bin is not on your PATH; add it to run uffici by name" ;;
+    *) say "note: $prefix/bin is not on your PATH: run uffici by its full path, for example $prefix/bin/uffici doctor, or add $prefix/bin to your PATH" ;;
   esac
 
   # ── Handing over ────────────────────────────────────────────────────────

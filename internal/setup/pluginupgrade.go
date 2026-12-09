@@ -40,6 +40,11 @@ func upgradePluginProcess(ctx context.Context, opts UpgradeOptions, record Recor
 	if plugin.move {
 		next, skipped, err := upgradePluginStep(ctx, opts, record, plugin.target, out)
 		switch {
+		case err != nil && changed.companion:
+			// #3516: the binary was swapped before this step, and a process cannot
+			// put its predecessor back — so the output says plainly what moved.
+			return fail("%v — the plugin %s stays installed and running; the companion on disk is already %s (it was %s), and its service runs the previous one until it restarts",
+				err, record.PluginVersion, opts.Current, NonEmpty(opts.FromVersion, "an earlier version"))
 		case err != nil:
 			return fail("%v — the plugin %s stays installed and running", err, record.PluginVersion)
 		case skipped:
@@ -66,7 +71,7 @@ func upgradePluginProcess(ctx context.Context, opts UpgradeOptions, record Recor
 		Env: opts.Env, Runner: opts.Runner,
 	}
 	// One restart, after the record names the new plugin.
-	if err := installService(ctx, setupOpts, do); err != nil {
+	if err := installService(ctx, setupOpts, do, out); err != nil {
 		return fail("%v", err)
 	}
 	if opts.DryRun {
@@ -79,7 +84,17 @@ func upgradePluginProcess(ctx context.Context, opts UpgradeOptions, record Recor
 		}
 	}
 	say("step: run uffici doctor")
-	return opts.Doctor(ctx)
+	return doctorAfterUpgrade(ctx, opts, say)
+}
+
+// doctorAfterUpgrade runs the doctor after an upgrade that did what it set out
+// to do (#3516): the exit code is the upgrade's, and the doctor's verdict is
+// its own line beside it.
+func doctorAfterUpgrade(ctx context.Context, opts UpgradeOptions, say func(string, ...any)) int {
+	if code := opts.Doctor(ctx); code != ExitOK {
+		say("The upgrade itself is done. uffici doctor found a problem on this machine (its exit %d): its lines above say what.", code)
+	}
+	return ExitOK
 }
 
 // waitForPluginStart waits for the record's pendingUpgrade to clear: the new

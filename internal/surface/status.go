@@ -33,19 +33,24 @@ type PluginStatusReport struct {
 	Reported bool
 	Ready    bool
 	Reason   string
-	Since    time.Time
+	// Detail is the plugin's one word naming which part of the instance is at
+	// fault (#3515), never interpreted here; empty when it named none.
+	Detail string
+	Since  time.Time
 }
 
 // statusReportRequest is `status.report`'s payload, already schema-checked.
 type statusReportRequest struct {
 	Ready  bool   `json:"ready"`
 	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
-// pluginStatusFile is the state file's shape: `{ready, reason?, since}`.
+// pluginStatusFile is the state file's shape: `{ready, reason?, detail?, since}`.
 type pluginStatusFile struct {
 	Ready  bool   `json:"ready"`
 	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
 	Since  string `json:"since"`
 }
 
@@ -63,7 +68,7 @@ type connStatus struct {
 func (c *connStatus) derive() PluginStatusReport {
 	switch {
 	case c.report != nil && !c.report.Ready:
-		return PluginStatusReport{Reported: true, Reason: c.report.Reason}
+		return PluginStatusReport{Reported: true, Reason: c.report.Reason, Detail: c.report.Detail}
 	case c.readyFrame:
 		return PluginStatusReport{Reported: true, Ready: true}
 	default:
@@ -121,7 +126,8 @@ func (s *Surface) applyStatus(connID string, change func(*connStatus)) bool {
 	wasHeld := s.status.held()
 	change(&s.status)
 	after := s.status.derive()
-	changed := after.Reported != before.Reported || after.Ready != before.Ready || after.Reason != before.Reason
+	changed := after.Reported != before.Reported || after.Ready != before.Ready || after.Reason != before.Reason ||
+		after.Detail != before.Detail
 	if changed {
 		if after.Reported {
 			after.Since = s.now()
@@ -141,7 +147,11 @@ func (s *Surface) applyStatus(connID string, change func(*connStatus)) bool {
 	s.writeStatusFile(after)
 	switch {
 	case after.Reported && !after.Ready:
-		s.log.Warn("plugin not ready", slog.String("conn", connID), slog.String("reason", after.Reason))
+		attrs := []any{slog.String("conn", connID), slog.String("reason", after.Reason)}
+		if after.Detail != "" {
+			attrs = append(attrs, slog.String("detail", after.Detail))
+		}
+		s.log.Warn("plugin not ready", attrs...)
 	case after.Ready && before.Reported && !before.Ready:
 		s.log.Info("plugin ready again", slog.String("conn", connID))
 	}
@@ -179,7 +189,7 @@ func (s *Surface) writeStatusFile(status PluginStatusReport) {
 
 func writePluginStatus(dir string, status PluginStatusReport) error {
 	raw, err := json.Marshal(pluginStatusFile{
-		Ready: status.Ready, Reason: status.Reason, Since: status.Since.UTC().Format(time.RFC3339Nano),
+		Ready: status.Ready, Reason: status.Reason, Detail: status.Detail, Since: status.Since.UTC().Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return err
@@ -202,5 +212,5 @@ func ReadPluginStatus(stateDir string) (PluginStatusReport, error) {
 		return PluginStatusReport{}, fmt.Errorf("the plugin status file is not JSON")
 	}
 	since, _ := time.Parse(time.RFC3339Nano, file.Since)
-	return PluginStatusReport{Reported: true, Ready: file.Ready, Reason: file.Reason, Since: since}, nil
+	return PluginStatusReport{Reported: true, Ready: file.Ready, Reason: file.Reason, Detail: file.Detail, Since: since}, nil
 }

@@ -226,7 +226,7 @@ func reportRunning(ctx context.Context, config Config, health wstransport.Health
 	// are held and expire as missed requests, so the report is a failure.
 	notReady := false
 	if status, err := surface.ReadPluginStatus(filepath.Join(config.Home, surface.StateDir)); err == nil && status.Reported && !status.Ready {
-		say("instance", describePluginStatus(status.Reason))
+		say("instance", describePluginStatus(status.Reason, status.Detail))
 		notReady = true
 	}
 	if logs := health.Logs; logs != nil {
@@ -378,15 +378,20 @@ var pluginStatusSentences = map[string]string{
 	wirepkg.StatusMachinePolicy:          "a policy on this machine overrides the harness's configuration — ask whoever manages the machine",
 	wirepkg.StatusModeRefused:            "the harness is not running in the mode the plugin set — restart the harness",
 	wirepkg.StatusConfinementUnavailable: "the harness's confinement cannot start on this machine",
-	wirepkg.StatusDrift:                  "the harness is no longer as the plugin configured it — restart the harness; the plugin's log says what changed",
+	wirepkg.StatusDrift:                  "the harness is no longer as the plugin configured it — run uffici setup again, which repairs it",
 }
 
 // describePluginStatus is the doctor's line for a plugin that reported its
-// instance cannot answer: the code and its sentence.
-func describePluginStatus(reason string) string {
+// instance cannot answer: the code, the plugin's own word for which part is at
+// fault when it named one (#3515), and the code's sentence.
+func describePluginStatus(reason, detail string) string {
 	sentence, known := pluginStatusSentences[reason]
 	if !known {
 		sentence = "the plugin's log says why"
 	}
-	return "not ready (" + reason + "): " + sentence + "; its requests are held and missed until it is"
+	code := reason
+	if detail != "" {
+		code += ": " + textsafe.Visible(detail)
+	}
+	return "not ready (" + code + "): " + sentence + "; its requests are held and missed until it is"
 }

@@ -302,6 +302,36 @@ func TestPluginUpgradeFailuresLeaveTheRecordAndTheRunningPlugin(t *testing.T) {
 	}
 }
 
+// #3516: a plugin step that fails AFTER the companion's binary was swapped says
+// plainly that the companion moved and the plugin did not.
+func TestPluginUpgradeFailureAfterTheSwapSaysTheCompanionMoved(t *testing.T) {
+	u := newPluginUpgradeRig(t)
+	u.up.FromVersion = "0.1.0"
+	u.manifest["install"] = []any{map[string]any{"command": []any{"kit", "exit", "5"}}}
+	u.publish(u.rs, "1.1.0", nil)
+	if code := u.upgrade(); code != ExitFailed {
+		t.Fatalf("exit %d:\n%s", code, u.out)
+	}
+	want := "the plugin 1.0.0 stays installed and running; the companion on disk is already " + PluginProcessSince + " (it was 0.1.0), and its service runs the previous one until it restarts"
+	if !strings.Contains(u.out.String(), want) {
+		t.Errorf("want %q in:\n%s", want, u.out)
+	}
+}
+
+// #3516: an upgrade that did what it set out to do exits 0 even when the
+// doctor afterwards finds a problem, and says so on its own line.
+func TestPluginUpgradeExitIsTheUpgradesAndTheDoctorsVerdictIsBesideIt(t *testing.T) {
+	u := newPluginUpgradeRig(t)
+	u.up.Doctor = func(context.Context) int { return 3 }
+	u.publish(u.rs, "1.1.0", nil)
+	if code := u.upgrade(); code != ExitOK {
+		t.Fatalf("exit %d:\n%s", code, u.out)
+	}
+	if !strings.Contains(u.out.String(), "The upgrade itself is done. uffici doctor found a problem on this machine (its exit 3)") {
+		t.Errorf("no doctor verdict line:\n%s", u.out)
+	}
+}
+
 func TestPluginUpgradeSkipsAKindTheReleaseDoesNotCarry(t *testing.T) {
 	u := newPluginUpgradeRig(t)
 	u.publish(u.rs, "1.1.0", nil)

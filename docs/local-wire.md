@@ -379,7 +379,7 @@ With the capability, every transfer of a request resolves inside that folder:
 
 #### `status.report`
 
-`{ready, reason?}` → `{}`: the plugin's statement that its harness instance —
+`{ready, reason?, detail?}` → `{}`: the plugin's statement that its harness instance —
 the harness as installed on this machine — can answer, or cannot and why.
 Accepted at any time after the `hello`, before or after `ready`; it carries no
 `requestId`. `reason` is required exactly when `ready` is false, and is one of
@@ -395,7 +395,14 @@ five closed codes, each about the instance and never about one turn:
   or the plugin could not name a session before its first prompt. Reported at
   once, never at the next start.
 
-A plugin's own log line, not the code, names which cause it was.
+A plugin's own log line, not the code, names which cause it was. Beside a
+`reason`, a plugin may send `detail`: one lower-case word of its own closed
+vocabulary naming which part of the instance is at fault (for `drift`, its drift
+kind, such as `unknown_file`), never a file name or a path — and only to a
+companion whose hello lists `statusDetail`, since an older companion refuses the
+field and the whole report with it. The companion keeps it
+in the state file and `uffici doctor` prints it with the reason; it never
+interprets it.
 
 `{ready: false}` makes the companion treat the plugin, for delivery, exactly as
 one that has not sent `ready`: no brief is sent, a ring is held, and a held ring
