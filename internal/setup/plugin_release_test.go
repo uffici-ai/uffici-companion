@@ -7,12 +7,20 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/uffici-ai/uffici-companion/internal/statedir"
+	"github.com/uffici-ai/uffici-companion/internal/surface"
 )
 
 // dirTarball packs a folder under top/, keeping each file's executable bit.
@@ -184,13 +192,21 @@ func newPluginUpgradeRig(t *testing.T) *pluginUpgradeRig {
 		PendingWait: 5 * time.Second,
 	}
 	u.onRun = func() {
-		record, err := ReadRecord(r.home)
-		if err == nil && record.PendingUpgrade {
-			record.PendingUpgrade = false
-			must(t, WriteRecord(r.home, record))
-		}
+		// The new plugin says hello (the companion confirms it, keeping the
+		// previous version), then reports ready.
+		must(t, ConfirmPluginStarted(r.home))
+		writePluginStatus(t, r.home, true, time.Now())
 	}
 	return u
+}
+
+// writePluginStatus stands in for the companion's plugin status file (#3523):
+// what the plugin last reported, and since when.
+func writePluginStatus(t *testing.T, home string, ready bool, since time.Time) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"ready": ready, "since": since.UTC().Format(time.RFC3339Nano)})
+	must(t, err)
+	must(t, statedir.WriteFile(filepath.Join(home, surface.StateDir), surface.PluginStatusFile, raw))
 }
 
 type upgradeServiceRunner struct{ u *pluginUpgradeRig }
@@ -248,6 +264,124 @@ func TestPluginUpgradeInstallsBesideAndRestartsOnceAfterTheRecord(t *testing.T) 
 	}
 	if !strings.Contains(u.out.String(), "done: plugin 1.1.0 started") {
 		t.Errorf("no start line:\n%s", u.out)
+	}
+	if !strings.Contains(u.out.String(), "done: plugin 1.1.0 is ready\nstep: run uffici doctor") {
+		t.Errorf("the doctor did not wait for ready:\n%s", u.out)
+	}
+}
+
+// #3523: the closing doctor runs only once the new plugin reported, since the
+// restart — ready or not — and a plugin still starting past the bound reads
+// "still starting", never a fault.
+func TestPluginUpgradeDoctorWaitsForThePluginsReport(t *testing.T) {
+	t.Run("ready after a delay", func(t *testing.T) {
+		u := newPluginUpgradeRig(t)
+		u.publish(u.rs, "1.1.0", nil)
+		var wrote atomic.Bool
+		u.onRun = func() {
+			must(t, ConfirmPluginStarted(u.home))
+			go func() {
+				time.Sleep(600 * time.Millisecond)
+				wrote.Store(true)
+				writePluginStatus(t, u.home, true, time.Now())
+			}()
+		}
+		u.up.Doctor = func(context.Context) int {
+			if !wrote.Load() {
+				t.Error("the doctor ran before the plugin was ready")
+			}
+			u.events = append(u.events, "doctor")
+			return ExitOK
+		}
+		if code := u.upgrade(); code != ExitOK {
+			t.Fatalf("exit %d:\n%s", code, u.out)
+		}
+		if u.events[len(u.events)-1] != "doctor" || !strings.Contains(u.out.String(), "done: plugin 1.1.0 is ready") {
+			t.Errorf("events %v:\n%s", u.events, u.out)
+		}
+	})
+	t.Run("its own not-ready report", func(t *testing.T) {
+		u := newPluginUpgradeRig(t)
+		u.publish(u.rs, "1.1.0", nil)
+		u.onRun = func() {
+			must(t, ConfirmPluginStarted(u.home))
+			writePluginStatus(t, u.home, false, time.Now())
+		}
+		if code := u.upgrade(); code != ExitOK || u.events[len(u.events)-1] != "doctor" {
+			t.Fatalf("exit %d events %v:\n%s", code, u.events, u.out)
+		}
+	})
+	t.Run("the outgoing plugin's not-ready status, written after the restart and before the hello, is ignored (#3531 review)", func(t *testing.T) {
+		u := newPluginUpgradeRig(t)
+		u.publish(u.rs, "1.1.0", nil)
+		var once sync.Once
+		u.onRun = func() {
+			once.Do(func() {
+				// The old plugin reports not-ready as it stops: after the restart
+				// began, before the new plugin's hello.
+				writePluginStatus(t, u.home, false, time.Now())
+				time.Sleep(5 * time.Millisecond)
+				must(t, ConfirmPluginStartedAt(u.home, time.Now()))
+			})
+		}
+		u.up.PendingWait = 400 * time.Millisecond
+		if code := u.upgrade(); code != ExitOK {
+			t.Fatalf("exit %d:\n%s", code, u.out)
+		}
+		if slices.Contains(u.events, "doctor") {
+			t.Errorf("the doctor ran on the outgoing plugin's status: %v", u.events)
+		}
+		if !strings.Contains(u.out.String(), "Plugin 1.1.0 is still starting after 400ms.") {
+			t.Errorf("no still-starting line:\n%s", u.out)
+		}
+	})
+	t.Run("never ready, an old report beside it", func(t *testing.T) {
+		u := newPluginUpgradeRig(t)
+		u.publish(u.rs, "1.1.0", nil)
+		// A report from before the restart is the old plugin's, never this one's.
+		writePluginStatus(t, u.home, true, time.Now().Add(-time.Hour))
+		u.onRun = func() { must(t, ConfirmPluginStarted(u.home)) }
+		u.up.PendingWait = 400 * time.Millisecond
+		if code := u.upgrade(); code != ExitOK {
+			t.Fatalf("exit %d:\n%s", code, u.out)
+		}
+		if slices.Contains(u.events, "doctor") {
+			t.Errorf("the doctor ran on a plugin still starting: %v", u.events)
+		}
+		if !strings.Contains(u.out.String(), "Plugin 1.1.0 is still starting after 400ms. Run uffici doctor in a minute to see it ready.") {
+			t.Errorf("no still-starting line:\n%s", u.out)
+		}
+	})
+}
+
+// #3525: the previous version's folder is kept for a rollback, the upgrade
+// and the doctor say so, and the next upgrade removes the oldest.
+func TestPluginUpgradeSaysThePreviousIsKeptAndTheNextRemovesIt(t *testing.T) {
+	u := newPluginUpgradeRig(t)
+	u.publish(u.rs, "1.1.0", nil)
+	if code := u.upgrade(); code != ExitOK {
+		t.Fatalf("exit %d:\n%s", code, u.out)
+	}
+	want := "The previous plugin 1.0.0 stays in " + u.homes().Version("1.0.0") + " so the companion can go back to it if this one fails to start; the next upgrade removes it."
+	if !strings.Contains(u.out.String(), want) {
+		t.Errorf("want %q in:\n%s", want, u.out)
+	}
+	lines, _, _ := doctorLines(t, u.pluginRig, true)
+	if !slices.Contains(lines, "previous: "+want) {
+		t.Errorf("the doctor does not say it: %v", lines)
+	}
+	u.out.Reset()
+	u.publish(u.rs, "1.2.0", nil)
+	if code := u.upgrade(); code != ExitOK {
+		t.Fatalf("exit %d:\n%s", code, u.out)
+	}
+	if _, err := os.Stat(u.homes().Version("1.0.0")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the oldest version stayed: %v", err)
+	}
+	for _, v := range []string{"1.1.0", "1.2.0"} {
+		if _, err := os.Stat(u.homes().Version(v)); err != nil {
+			t.Errorf("version %s: %v", v, err)
+		}
 	}
 }
 

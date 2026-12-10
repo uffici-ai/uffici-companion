@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // releases serves several repositories' latest releases, the API way (the
@@ -85,7 +86,7 @@ func (rs *releases) release(repo, version string) Release {
 	// The API path serves both with and without a token here; a public
 	// repository's assets would come from the web origin, which Fetch picks
 	// only without a token — so the rig always carries one.
-	return Release{Owner: "uffici-ai", Repo: repo, Version: version, Token: rs.token, BaseURL: rs.URL, APIURL: rs.URL, Client: rs.Client(), Verifier: testVerifier(rs.t)}
+	return Release{Owner: "uffici-ai", Repo: repo, Version: version, Token: rs.token, BaseURL: rs.URL, APIURL: rs.URL, Client: rs.Client(), Verifier: testVerifier(rs.t), ListingRetryDelay: time.Millisecond}
 }
 
 // companionArchive is a release archive with `uffici` at its top level.

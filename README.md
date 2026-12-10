@@ -176,6 +176,15 @@ what moved from which version to which. It keeps the agent key and never pairs.
   0.6.0: an older installed companion refuses them, so upgrade from it with plain
   `uffici upgrade`, and the new binary asks at the terminal.
 - `--dry-run` says every step and does none.
+- A plugin that runs as its own process is waited for twice before the doctor runs: until it
+  says hello, then until it reports ready or names what stops it. If it is still starting
+  after the wait, the upgrade says so, and `uffici doctor` a minute later shows it.
+- The previous plugin version's folder stays on disk, so the companion can go back to it if
+  the new one never starts. The upgrade and the doctor both say so, and the next upgrade
+  removes it.
+- A release whose files are not downloadable yet is reported by the request that found
+  them missing: the release listing or the download. A listing that does not name the file
+  yet is read again, up to three times, before it is reported.
 - It follows the version your gateway names up or down. When it falls back to the latest
   release, it never downgrades. `--version X.Y.Z` (and `--plugin-version X.Y.Z`) installs a
   given release on purpose, including over a build newer than the latest.

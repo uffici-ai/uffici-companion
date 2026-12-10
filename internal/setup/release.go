@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
+
+	"github.com/uffici-ai/uffici-companion/internal/waits"
 )
 
 // MaxAssetBytes bounds every download: a plugin tarball is kilobytes, the
@@ -46,7 +49,18 @@ type Release struct {
 	// DevIdentity is the development switch's pattern (DevReleaseIdentityEnv),
 	// replacing the official signer; empty on every real machine.
 	DevIdentity string
+	// ListingRetryDelay is the wait between reads of a named release's listing
+	// that does not name the asset yet (#3524); zero is DefaultListingRetryDelay.
+	ListingRetryDelay time.Duration
 }
+
+// ListingAttempts bounds how many times a named release's listing is read
+// before its missing asset is reported (#3524): GitHub's read of a release by
+// tag can lag its own publication by a little, never by a run.
+const ListingAttempts = 3
+
+// DefaultListingRetryDelay is the wait between those reads.
+const DefaultListingRetryDelay = 2 * time.Second
 
 // version is the release's version without a leading `v` — THE one place it is
 // normalised (#3118 review), so a caller passing `v1.2.3` and one passing
@@ -93,7 +107,7 @@ func (r Release) LatestVersion(ctx context.Context) (string, error) {
 	if !secureOrigin(r.api()) {
 		return "", fmt.Errorf("%s is not https — a token or a download over plain http is refused (loopback excepted, for tests)", r.api())
 	}
-	raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/latest", r.api(), r.Owner, r.Repo), "application/vnd.github+json")
+	raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/latest", r.api(), r.Owner, r.Repo), "application/vnd.github+json", "the latest release's listing")
 	if err != nil {
 		return "", err
 	}
@@ -120,13 +134,13 @@ func (r Release) Fetch(ctx context.Context, asset string) ([]byte, error) {
 		}
 	}
 	if r.Token == "" {
-		return r.get(ctx, r.publicURL(asset), "")
+		return r.get(ctx, r.publicURL(asset), "", "the download of "+asset)
 	}
 	url, err := r.assetAPIURL(ctx, asset)
 	if err != nil {
 		return nil, err
 	}
-	return r.get(ctx, url, "application/octet-stream")
+	return r.get(ctx, url, "application/octet-stream", "the download of "+asset)
 }
 
 func (r Release) publicURL(asset string) string {
@@ -136,13 +150,36 @@ func (r Release) publicURL(asset string) string {
 	return fmt.Sprintf("%s/%s/%s/releases/download/v%s/%s", r.base(), r.Owner, r.Repo, r.version(), asset)
 }
 
-// assetAPIURL resolves an asset's API URL through the release listing.
+// assetAPIURL resolves an asset's API URL through the release listing. A
+// named release whose listing answers 404 or does not name the asset yet is
+// read again, at most ListingAttempts times (#3524), before it is reported.
 func (r Release) assetAPIURL(ctx context.Context, asset string) (string, error) {
+	attempts := 1
+	if r.version() != "" {
+		attempts = ListingAttempts
+	}
+	delay := r.ListingRetryDelay
+	if delay == 0 {
+		delay = DefaultListingRetryDelay
+	}
+	for attempt := 1; ; attempt++ {
+		url, err := r.readAssetAPIURL(ctx, asset)
+		if err == nil || !errors.Is(err, errNoSuchAsset) || attempt >= attempts {
+			return url, err
+		}
+		if err := waits.Sleep(ctx, delay); err != nil {
+			return "", err
+		}
+	}
+}
+
+// readAssetAPIURL is one read of the release listing.
+func (r Release) readAssetAPIURL(ctx context.Context, asset string) (string, error) {
 	release := "latest"
 	if r.version() != "" {
 		release = "tags/v" + r.version()
 	}
-	raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/%s", r.api(), r.Owner, r.Repo, release), "application/vnd.github+json")
+	raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/%s", r.api(), r.Owner, r.Repo, release), "application/vnd.github+json", "the release listing")
 	if err != nil {
 		return "", err
 	}
@@ -166,7 +203,7 @@ func (r Release) assetAPIURL(ctx context.Context, asset string) (string, error) 
 		}
 	}
 	if r.version() != "" {
-		return "", notFound(fmt.Sprintf("%s has no asset named %s: %s", r.Describe(), asset, noAssetsYet(r.version())))
+		return "", notFound(fmt.Sprintf("%s: the release listing names no asset %s — %s", r.Describe(), asset, noAssetsYet(r.version())))
 	}
 	return "", notFound(fmt.Sprintf("%s has no asset named %s", r.Describe(), asset))
 }
@@ -202,7 +239,9 @@ func noAssetsYet(version string) string {
 	return fmt.Sprintf("release v%s has no assets yet — a release's files are published a few minutes after it is tagged; try again in a few minutes", version)
 }
 
-func (r Release) get(ctx context.Context, url, accept string) ([]byte, error) {
+// get fetches one URL; what names the request in a 404's sentence (#3524), so
+// a person reading it knows WHICH read failed: the listing, or a download.
+func (r Release) get(ctx context.Context, url, accept, what string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("building the request for %s: %w", r.Describe(), err)
@@ -225,9 +264,9 @@ func (r Release) get(ctx context.Context, url, accept string) ([]byte, error) {
 			// 🔴 A release's assets are built a few minutes AFTER its tag (#2382),
 			// and a gateway names a version the moment it deploys: a machine
 			// upgrading in that window gets here. Say which version it waited for.
-			return nil, notFound(fmt.Sprintf("%s: %s", r.Describe(), noAssetsYet(r.version())))
+			return nil, notFound(fmt.Sprintf("%s: %s answered 404 — %s", r.Describe(), what, noAssetsYet(r.version())))
 		}
-		return nil, notFound(fmt.Sprintf("%s has no such release or asset (404) — is there such a release yet? A release's files appear a few minutes after it is tagged", r.Describe()))
+		return nil, notFound(fmt.Sprintf("%s: %s answered 404 — is there such a release yet? A release's files appear a few minutes after it is tagged", r.Describe(), what))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("fetching from %s answered %d", r.Describe(), resp.StatusCode)

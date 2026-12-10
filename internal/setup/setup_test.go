@@ -313,7 +313,7 @@ func newReleaseServer(t *testing.T, repo, token string, assets map[string][]byte
 }
 
 func (rs *releaseServer) release(repo, version string) Release {
-	return Release{Owner: "uffici-ai", Repo: repo, Version: version, Token: rs.token, BaseURL: rs.URL, APIURL: rs.URL, Client: rs.Client(), Verifier: testVerifier(rs.t)}
+	return Release{Owner: "uffici-ai", Repo: repo, Version: version, Token: rs.token, BaseURL: rs.URL, APIURL: rs.URL, Client: rs.Client(), Verifier: testVerifier(rs.t), ListingRetryDelay: time.Millisecond}
 }
 
 func TestReleaseFetchVerifiedPublicAndPrivate(t *testing.T) {

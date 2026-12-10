@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // DirSourceOnRelease is the sentence for a record whose plugin a development
@@ -89,11 +90,18 @@ func (p *RunPlan) RunCommand() []string { return bareCommand(p.Record.RunStep.Co
 // previous one is removed (#3254 requirement 19). A record not pending is left
 // alone.
 func ConfirmPluginStarted(home string) error {
+	return ConfirmPluginStartedAt(home, time.Now())
+}
+
+// ConfirmPluginStartedAt is ConfirmPluginStarted with the instant the hello was
+// accepted, kept in the record for the upgrade's ready wait (#3531 review).
+func ConfirmPluginStartedAt(home string, helloAt time.Time) error {
 	record, err := ReadRecord(home)
 	if err != nil || !record.IsPluginProcess() || !record.PendingUpgrade {
 		return err
 	}
 	record.PendingUpgrade = false
+	record.PluginHelloAt = helloAt
 	if err := WriteRecord(home, record); err != nil {
 		return err
 	}
@@ -184,6 +192,9 @@ func PluginDoctor(ctx context.Context, o PluginDoctorOptions) bool {
 	if record.PluginSource == PluginSourceDir && !o.DevBuild {
 		o.Say("plugin", DirSourceOnRelease)
 		ok = false
+	}
+	if record.PreviousPluginVersion != "" && record.PreviousPluginPath != "" {
+		o.Say("previous", previousKeptSentence(record.PreviousPluginVersion, record.PreviousPluginPath))
 	}
 	if record.RolledBackPluginVersion != "" {
 		o.Say("rolled back", fmt.Sprintf("plugin %s did not start, and the companion went back to %s", record.RolledBackPluginVersion, record.PluginVersion))

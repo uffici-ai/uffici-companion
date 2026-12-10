@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // noGatewayVersion is a gateway that names no version: the latest-release path.
@@ -281,6 +283,73 @@ func TestAReleaseWithoutAssetsYetNamesTheVersion(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "release v0.10.0-dev.4 has no assets yet") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+// #3524: each of the three reads that can find a release's files missing names
+// itself, and a named release's listing is read again — a bounded number of
+// times — before its missing asset is reported.
+func TestAMissingAssetNamesTheRequestThatFoundItMissing(t *testing.T) {
+	const asset = "a.tar.gz"
+	type mode struct{ listing404, unlisted, download404 bool }
+	serve := func(t *testing.T, m *mode, stale *int) (*httptest.Server, *int) {
+		listings := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/releases/tags/v1.0.0"):
+				listings++
+				if m.listing404 {
+					http.NotFound(w, r)
+					return
+				}
+				list := []map[string]string{}
+				if !m.unlisted && (stale == nil || listings > *stale) {
+					list = append(list, map[string]string{"name": asset, "url": "http://" + r.Host + "/repos/uffici-ai/x/releases/assets/" + asset})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v1.0.0", "assets": list})
+			case strings.HasSuffix(r.URL.Path, "/"+asset) && !m.download404:
+				_, _ = w.Write([]byte("ok"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv, &listings
+	}
+	fetch := func(srv *httptest.Server, token string) ([]byte, error) {
+		release := Release{Owner: "uffici-ai", Repo: "x", Version: "1.0.0", Token: token, BaseURL: srv.URL, APIURL: srv.URL, Client: srv.Client(), ListingRetryDelay: time.Millisecond}
+		return release.Fetch(context.Background(), asset)
+	}
+	cases := map[string]struct {
+		mode     mode
+		token    string
+		want     string
+		listings int
+	}{
+		"the listing answers 404":          {mode{listing404: true}, testToken, "uffici-ai/x v1.0.0: the release listing answered 404 — release v1.0.0 has no assets yet", ListingAttempts},
+		"the listing names no such asset":  {mode{unlisted: true}, testToken, "uffici-ai/x v1.0.0: the release listing names no asset a.tar.gz — release v1.0.0 has no assets yet", ListingAttempts},
+		"the asset's download answers 404": {mode{download404: true}, testToken, "uffici-ai/x v1.0.0: the download of a.tar.gz answered 404 — release v1.0.0 has no assets yet", 1},
+		"the public download answers 404":  {mode{download404: true}, "", "uffici-ai/x v1.0.0: the download of a.tar.gz answered 404 — release v1.0.0 has no assets yet", 0},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := c.mode
+			srv, listings := serve(t, &m, nil)
+			_, err := fetch(srv, c.token)
+			if err == nil || !errors.Is(err, errNoSuchAsset) || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want %q", err, c.want)
+			}
+			if *listings != c.listings {
+				t.Errorf("the listing was read %d times, want %d", *listings, c.listings)
+			}
+		})
+	}
+	t.Run("a listing stale once, then complete", func(t *testing.T) {
+		stale := 1
+		srv, listings := serve(t, &mode{}, &stale)
+		if got, err := fetch(srv, testToken); err != nil || string(got) != "ok" || *listings != 2 {
+			t.Fatalf("got %q err %v after %d reads", got, err, *listings)
+		}
+	})
 }
 
 // ── uffici setup ────────────────────────────────────────────────────────────

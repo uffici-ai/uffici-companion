@@ -133,7 +133,7 @@ type Supervisor struct {
 
 	stop  context.CancelFunc
 	done  chan struct{}
-	hello chan struct{}
+	hello chan time.Time
 
 	mu    sync.Mutex
 	state State
@@ -168,7 +168,7 @@ func Start(ctx context.Context, o Options) (*Supervisor, error) {
 	}
 	stopOld(plan.Record.DataDir, o.StopGrace)
 	runCtx, cancel := context.WithCancel(context.Background())
-	s := &Supervisor{o: o, plan: plan, socketDir: socketDir, stop: cancel, done: make(chan struct{}), hello: make(chan struct{}, 1)}
+	s := &Supervisor{o: o, plan: plan, socketDir: socketDir, stop: cancel, done: make(chan struct{}), hello: make(chan time.Time, 1)}
 	if plan.Record.PendingUpgrade {
 		s.helloBy = time.Now().Add(o.HelloWait)
 	}
@@ -190,7 +190,7 @@ func (s *Supervisor) Hello() {
 		return
 	}
 	select {
-	case s.hello <- struct{}{}:
+	case s.hello <- time.Now():
 	default:
 	}
 }
@@ -380,9 +380,11 @@ func (s *Supervisor) watch(ctx context.Context, r *running) (code int, stopped, 
 		case <-ctx.Done():
 			s.stopGroup(r)
 			return 0, true, false
-		case <-s.hello:
+		case helloAt := <-s.hello:
 			if s.plan.Record.PendingUpgrade {
-				if err := setup.ConfirmPluginStarted(s.o.Home); err != nil {
+				// The instant the surface accepted the hello — after it cleared the
+				// outgoing plugin's status, before this connection could report one.
+				if err := setup.ConfirmPluginStartedAt(s.o.Home, helloAt); err != nil {
 					s.o.Logger.Warn("confirming the upgraded plugin", slog.String("event", "plugin.confirm_failed"), slog.String("errorName", errName(err)))
 				}
 				s.plan.Record.PendingUpgrade = false

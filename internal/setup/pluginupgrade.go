@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/uffici-ai/uffici-companion/internal/surface"
 	"github.com/uffici-ai/uffici-companion/internal/waits"
 )
 
@@ -79,8 +80,15 @@ func upgradePluginProcess(ctx context.Context, opts UpgradeOptions, record Recor
 		return ExitOK
 	}
 	if pluginMoved {
-		if code := waitForPluginStart(ctx, opts, plugin.target, say); code != ExitOK {
+		helloAt, code := waitForPluginStart(ctx, opts, plugin.target, say)
+		if code != ExitOK {
 			return code
+		}
+		// The doctor's "attached" is the plugin's `ready` (#3523): a plugin that
+		// said hello may still be starting its harness, and a doctor run then
+		// reports a fault the plugin does not have.
+		if !waitForPluginReady(ctx, opts, plugin.target, helloAt, say) {
+			return ExitOK
 		}
 	}
 	say("step: run uffici doctor")
@@ -98,8 +106,9 @@ func doctorAfterUpgrade(ctx context.Context, opts UpgradeOptions, say func(strin
 }
 
 // waitForPluginStart waits for the record's pendingUpgrade to clear: the new
-// plugin said hello, or the companion rolled it back.
-func waitForPluginStart(ctx context.Context, opts UpgradeOptions, target string, say func(string, ...any)) int {
+// plugin said hello, or the companion rolled it back. It answers the instant
+// the hello was accepted, which the ready wait counts from.
+func waitForPluginStart(ctx context.Context, opts UpgradeOptions, target string, say func(string, ...any)) (time.Time, int) {
 	bound := opts.PendingWait
 	if bound == 0 {
 		bound = DefaultPendingWait
@@ -111,17 +120,60 @@ func waitForPluginStart(ctx context.Context, opts UpgradeOptions, target string,
 		if err == nil && !current.PendingUpgrade {
 			if current.RolledBackPluginVersion == target {
 				say("uffici upgrade: plugin %s did not start, and the companion went back to %s", target, current.PluginVersion)
-				return ExitFailed
+				return time.Time{}, ExitFailed
 			}
 			say("done: plugin %s started", target)
-			return ExitOK
+			if current.PreviousPluginVersion != "" {
+				say("%s", previousKeptSentence(current.PreviousPluginVersion, current.PreviousPluginPath))
+			}
+			return current.PluginHelloAt, ExitOK
 		}
 		if time.Now().After(deadline) {
 			say("uffici upgrade: plugin %s has not said hello after %s — see uffici doctor", target, bound)
-			return ExitFailed
+			return time.Time{}, ExitFailed
 		}
 		if err := waits.Sleep(ctx, 250*time.Millisecond); err != nil {
-			return ExitFailed
+			return time.Time{}, ExitFailed
+		}
+	}
+}
+
+// previousKeptSentence tells the person why the previous plugin's folder is
+// still on disk (#3525): it is kept for a rollback, and the next upgrade
+// removes it. The doctor says the same.
+func previousKeptSentence(version, path string) string {
+	return fmt.Sprintf("The previous plugin %s stays in %s so the companion can go back to it if this one fails to start; the next upgrade removes it.", version, path)
+}
+
+// waitForPluginReady waits, after the new plugin's hello, for its status: the
+// `ready` frame or its own not-ready report, made since the restart (#3523),
+// bounded like the hello wait. It answers whether the doctor should run; past
+// the bound it says the plugin is still starting, never a fault.
+//
+// `since` is the new plugin's hello (#3531 review): a status the OUTGOING
+// plugin wrote while it stopped is older and never counts.
+func waitForPluginReady(ctx context.Context, opts UpgradeOptions, target string, since time.Time, say func(string, ...any)) bool {
+	bound := opts.PendingWait
+	if bound == 0 {
+		bound = DefaultPendingWait
+	}
+	say("step: wait for plugin %s to be ready (at most %s)", target, bound)
+	stateDir := filepath.Join(opts.CompanionHome, surface.StateDir)
+	deadline := time.Now().Add(bound)
+	for {
+		status, err := surface.ReadPluginStatus(stateDir)
+		if err == nil && status.Reported && !status.Since.Before(since) {
+			if status.Ready {
+				say("done: plugin %s is ready", target)
+			}
+			return true
+		}
+		if time.Now().After(deadline) {
+			say("Plugin %s is still starting after %s. Run uffici doctor in a minute to see it ready.", target, bound)
+			return false
+		}
+		if err := waits.Sleep(ctx, 250*time.Millisecond); err != nil {
+			return false
 		}
 	}
 }

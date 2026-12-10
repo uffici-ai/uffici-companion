@@ -437,11 +437,16 @@ func TestTheFirstHelloConfirmsAnUpgradeAndPrunesOldVersions(t *testing.T) {
 	o.HelloWait = time.Hour
 	s := r.start(o)
 	eventually(t, "the plugin running", func() bool { return s.State().State == StateRunning })
+	said := time.Now()
 	s.Hello()
 	eventually(t, "the upgrade confirmed", func() bool {
 		record, err := setup.ReadRecord(r.home)
 		return err == nil && !record.PendingUpgrade
 	})
+	// The instant of the hello, which the upgrade's ready wait counts from (#3531 review).
+	if record, _ := setup.ReadRecord(r.home); record.PluginHelloAt.Before(said) || record.PluginHelloAt.After(time.Now()) {
+		t.Errorf("pluginHelloAt %v, want the hello's instant (after %v)", record.PluginHelloAt, said)
+	}
 	if exists(filepath.Join(r.root, "0.9.0")) || !exists(filepath.Join(r.root, "1.0.0")) || !exists(filepath.Join(r.root, "2.0.0")) || !exists(partial) {
 		t.Error("the prune kept or removed the wrong directories")
 	}
