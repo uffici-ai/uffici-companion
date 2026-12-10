@@ -1237,3 +1237,27 @@ func TestSetupWithNoStablePluginReleaseRefusesByName(t *testing.T) {
 		t.Fatal("the harness home was touched")
 	}
 }
+
+// 🔴 #3542: a re-run on a machine with this harness's plugin refuses a harness
+// tool missing from the PATH BEFORE it pairs or restarts the service — read from
+// the installed plugin's manifest — never after a re-pair and a restart.
+func TestRunRerunRefusesAMissingHarnessToolBeforeItPairs(t *testing.T) {
+	r := newRig(t, goodManifest(), false)
+	dir := filepath.Join(r.home, "plugins", "uffici-for-hermes")
+	must(t, os.MkdirAll(dir, 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, ManifestFile), mustJSON(t, goodManifest()), 0o644))
+	must(t, os.MkdirAll(r.opts.CompanionHome, 0o700))
+	must(t, WriteRecord(r.opts.CompanionHome, Record{Harness: "hermes", HarnessHome: r.home, PluginDir: "plugins/uffici-for-hermes", Service: true}))
+	r.opts.PairingCode = "K7QP-2XMD"
+	r.opts.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+
+	if code := Run(context.Background(), r.opts, r.out); code != ExitConfig {
+		t.Fatalf("exit %d:\n%s", code, r.out)
+	}
+	if !strings.Contains(r.out.String(), "hermes is not on the PATH") || !strings.Contains(r.out.String(), "nothing was paired or changed") {
+		t.Fatalf("the refusal does not say why or what it left:\n%s", r.out)
+	}
+	if r.paired != 0 || len(r.runner.calls) != 0 {
+		t.Fatalf("the refusal paired (%d) or ran %v", r.paired, r.runner.calls)
+	}
+}

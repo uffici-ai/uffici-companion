@@ -25,7 +25,9 @@ type releases struct {
 	assets map[string]map[string][]byte // repo → asset → body
 	// every published version's assets, for a tag read and the listing (#3527)
 	byVersion map[string]map[string]map[string][]byte // repo → version → asset → body
-	t         *testing.T
+	// assetReads counts every asset served, so a test can say nothing was downloaded.
+	assetReads int
+	t          *testing.T
 }
 
 func newReleases(t *testing.T, token string) *releases {
@@ -55,6 +57,9 @@ func newReleases(t *testing.T, token string) *releases {
 			return
 		}
 		repo, rest := parts[2], parts[4:]
+		if rest[0] == "assets" {
+			rs.assetReads++
+		}
 		switch {
 		case rest[0] == "assets" && len(rest) == 2 && r.URL.Query().Get("v") != "":
 			if body, ok := rs.byVersion[repo][r.URL.Query().Get("v")][rest[1]]; ok {
@@ -1102,5 +1107,82 @@ func TestUpgradeRestartFlagWithNoTerminalSaysTheSentenceOnce(t *testing.T) {
 	}
 	if !strings.Contains(out, "Until hermes restarts it keeps running plugin 0.4.0") {
 		t.Fatalf("the pending paragraph is missing:\n%s", out)
+	}
+}
+
+// 🔴 #3542: a harness tool missing from this shell's PATH is refused BEFORE the
+// companion moves — from the installed plugin's manifest — never after the swap
+// and the restart, which left a new companion beside the old plugin.
+func TestUpgradeRefusesAMissingHarnessToolBeforeTheCompanionMoves(t *testing.T) {
+	r := newUpgradeRig(t, "0.4.0", "0.4.0")
+	r.publishBoth(t, "0.5.0", true)
+	r.opts.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+	before, err := os.ReadFile(filepath.Join(r.opts.CompanionHome, RecordFile))
+	must(t, err)
+
+	if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig {
+		t.Fatalf("exit %d:\n%s", code, r.out)
+	}
+	for _, want := range []string{"hermes is not on the PATH", "the companion stays 0.4.0; nothing was downloaded or changed"} {
+		if !strings.Contains(r.out.String(), want) {
+			t.Errorf("want %q in:\n%s", want, r.out)
+		}
+	}
+	if r.binary(t) != "old binary" || len(r.execs) != 0 || len(r.runner.calls) != 0 || r.rs.assetReads != 0 {
+		t.Fatalf("the refusal changed something: binary %q, %d execs, %d commands, %d downloads", r.binary(t), len(r.execs), len(r.runner.calls), r.rs.assetReads)
+	}
+	if after, _ := os.ReadFile(filepath.Join(r.opts.CompanionHome, RecordFile)); !bytes.Equal(before, after) {
+		t.Fatalf("the record changed:\n%s", after)
+	}
+
+	// A plugin that does not move needs nothing of the harness: the companion
+	// alone moves, as before.
+	alone := newUpgradeRig(t, "0.4.0", "0.5.0")
+	alone.publishBoth(t, "0.5.0", true)
+	alone.opts.LookPath = r.opts.LookPath
+	if code := Upgrade(context.Background(), alone.opts, alone.out); code != ExitFailed || len(alone.execs) != 1 {
+		t.Fatalf("a companion-only upgrade was refused: exit %d, %d execs:\n%s", code, len(alone.execs), alone.out)
+	}
+}
+
+// The preflight reads only what the running binary can: no installed plugin, or
+// a manifest it no longer parses, is no refusal — the new binary checks the
+// release it installs.
+func TestPluginPreflightGoesByTheInstalledPlugin(t *testing.T) {
+	missing := func(string) (string, error) { return "", errors.New("not found") }
+	env := func(string) string { return "" }
+	home := t.TempDir()
+	record := Record{Harness: "hermes", HarnessHome: home, PluginDir: "plugins/uffici-for-hermes"}
+	if err := pluginPreflight(record, "", env, home, missing); err != nil {
+		t.Fatalf("no installed plugin refused: %v", err)
+	}
+	dir := filepath.Join(home, "plugins", "uffici-for-hermes")
+	must(t, os.MkdirAll(dir, 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, ManifestFile), []byte(`{"unknown": true}`), 0o644))
+	if err := pluginPreflight(record, "", env, home, missing); err != nil {
+		t.Fatalf("an unreadable manifest refused: %v", err)
+	}
+	must(t, os.WriteFile(filepath.Join(dir, ManifestFile), mustJSON(t, pluginManifest("0.4.0", false)), 0o644))
+	if err := pluginPreflight(record, "", env, home, missing); err == nil || !strings.Contains(err.Error(), "hermes is not on the PATH") {
+		t.Fatalf("a missing tool passed: %v", err)
+	}
+	if err := pluginPreflight(record, "relative/home", env, home, missing); err == nil || !strings.Contains(err.Error(), "not an absolute path") {
+		t.Fatalf("a relative home passed: %v", err)
+	}
+	found := func(string) (string, error) { return "/usr/bin/hermes", nil }
+	if err := pluginPreflight(record, "", env, home, found); err != nil {
+		t.Fatalf("a ready harness refused: %v", err)
+	}
+
+	// A plugin that is its own process: every recorded tool still where setup found it.
+	tool := filepath.Join(home, "kit")
+	must(t, os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755))
+	process := Record{ManifestVersion: 2, Plugin: "acp-codex", Requires: []RecordedTool{{Tool: "kit", Path: tool}}}
+	if err := pluginPreflight(process, "", env, home, missing); err != nil {
+		t.Fatalf("a recorded tool in place refused: %v", err)
+	}
+	must(t, os.Remove(tool))
+	if err := pluginPreflight(process, "", env, home, missing); err == nil || !strings.Contains(err.Error(), "kit is gone from") {
+		t.Fatalf("a gone tool passed: %v", err)
 	}
 }

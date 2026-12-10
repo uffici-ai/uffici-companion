@@ -156,6 +156,20 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 		return nil
 	}
 
+	// 🔴 A re-run on a machine that has this harness's plugin checks what the
+	// plugin step will need BEFORE it pairs or restarts the service (#3542), from
+	// the installed plugin's manifest: a harness tool missing from this shell's
+	// PATH otherwise fails after a re-pair and a restart. The plugin step still
+	// checks the release it installs.
+	if opts.Harness != "" {
+		if prior, err := ReadRecord(opts.CompanionHome); err == nil && prior.Harness == opts.Harness && !prior.IsPluginProcess() {
+			if err := pluginPreflight(prior, opts.HarnessHome, opts.Env, opts.UserHome, opts.LookPath); err != nil {
+				_, _ = fmt.Fprintf(out, "uffici setup: %v — nothing was paired or changed\n", err)
+				return ExitConfig
+			}
+		}
+	}
+
 	// Pairing FIRST, then the service: a service started before a key exists
 	// crash-loops on "no agent key" until pairing lands, and can trip systemd's
 	// start limit on the way.
@@ -386,25 +400,14 @@ func installPlugin(ctx context.Context, opts Options, out io.Writer, do func(str
 	}
 	_, _ = fmt.Fprintf(out, "plugin %s %s, for %s\n", manifest.Name, NonEmpty(manifest.Version, "(unversioned)"), manifest.Harness)
 
-	home := opts.HarnessHome
-	if home == "" {
-		home = opts.Env(manifest.HomeEnv)
-	}
-	if home == "" {
-		home = expandHome(manifest.DefaultHome, opts.UserHome)
-	}
-	if !filepath.IsAbs(home) {
-		return installedPlugin{}, fmt.Errorf("the harness home %q is not an absolute path — set --harness-home or %s to one", home, manifest.HomeEnv)
+	home, err := harnessHome(manifest, opts.HarnessHome, opts.Env, opts.UserHome)
+	if err != nil {
+		return installedPlugin{}, err
 	}
 	// Every tool the manifest will run is checked BEFORE anything is removed
 	// or written, so a missing tool fails with the harness untouched.
-	for _, argv := range [][]string{manifest.Enable, manifest.ConfigSet, manifest.EnvPath} {
-		if len(argv) == 0 {
-			continue
-		}
-		if _, err := opts.LookPath(argv[0]); err != nil {
-			return installedPlugin{}, fmt.Errorf("%s is not on the PATH — install %s first, or run this from the environment that has it", argv[0], opts.Harness)
-		}
+	if err := harnessToolsOnPath(manifest, opts.LookPath, opts.Harness); err != nil {
+		return installedPlugin{}, err
 	}
 
 	dest := filepath.Join(home, filepath.FromSlash(manifest.PluginDir))

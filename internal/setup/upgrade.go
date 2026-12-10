@@ -226,6 +226,19 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 		return ExitOK
 	}
 
+	// 🔴 What the plugin step will need is checked BEFORE anything changes
+	// (#3542): a harness tool missing from this shell's PATH used to fail in the
+	// NEW binary, after the companion was swapped and restarted, leaving a new
+	// companion beside the old plugin. Downgrade already orders it this way.
+	// Only when the companion moves: without a swap, the plugin step's own
+	// checks already run before it changes anything.
+	if companionMove && plugin.move {
+		if err := pluginPreflight(record, "", opts.Env, opts.UserHome, opts.LookPath); err != nil {
+			say("uffici upgrade: %v — the companion stays %s; nothing was downloaded or changed", err, opts.Current)
+			return ExitConfig
+		}
+	}
+
 	do := func(what string, act func() error) error {
 		if opts.DryRun {
 			say("would %s", what)
@@ -443,15 +456,8 @@ func describeDone(before, after string) string {
 // installedPluginVersion reads the version the installed plugin's own manifest
 // carries; empty when none is installed or it says nothing.
 func installedPluginVersion(record Record) string {
-	if record.HarnessHome == "" || record.PluginDir == "" {
-		return ""
-	}
-	raw, err := os.ReadFile(filepath.Join(record.HarnessHome, filepath.FromSlash(record.PluginDir), ManifestFile))
-	if err != nil {
-		return ""
-	}
-	manifest, err := ParseManifest(raw)
-	if err != nil {
+	manifest, ok := installedManifest(record)
+	if !ok {
 		return ""
 	}
 	return manifest.Version
