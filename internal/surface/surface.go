@@ -718,7 +718,7 @@ func (s *Surface) features() []string {
 	// does not announce it.
 	if s.calls[wire.OpMemoryRecall] != nil && s.calls[wire.OpMemoryRemember] != nil &&
 		s.calls[wire.OpMemoryForget] != nil && s.calls[wire.OpMemoryUnfold] != nil {
-		features = append(features, wire.FeatureMemory)
+		features = append(features, wire.FeatureMemory, wire.FeatureRecallTrigger)
 	}
 	// 🔴 `files` only when BOTH file ops are served and the workspace is known
 	// (#2673): a plugin told so registers its file tools and resolves every

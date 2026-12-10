@@ -850,12 +850,17 @@ func TestMemoryIsAdvertisedOnlyWhenAllFourOpsAreServed(t *testing.T) {
 			conn := r.dial(t, testToken, true)
 			hello := receive(t, conn)
 			features, _ := hello["features"].([]any)
-			got := false
+			got, trigger := false, false
 			for _, feature := range features {
 				got = got || feature == wire.FeatureMemory
+				trigger = trigger || feature == wire.FeatureRecallTrigger
 			}
 			if got != tc.want {
 				t.Fatalf("features %v: memory advertised = %v, want %v", features, got, tc.want)
+			}
+			// #3509: `recallTrigger` rides exactly beside `memory`.
+			if trigger != tc.want {
+				t.Fatalf("features %v: recallTrigger advertised = %v, want %v", features, trigger, tc.want)
 			}
 			raw, _ := json.Marshal(hello)
 			if err := wire.Validate(raw); err != nil {

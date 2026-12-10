@@ -17,6 +17,8 @@ type MemoryCall struct {
 	Op             string
 	RequestID      string
 	ConversationID string
+	// Trigger is a recall's `trigger` as sent (#3509), empty when absent.
+	Trigger string
 }
 
 type doubleFact struct {
@@ -52,6 +54,7 @@ func (d *Double) memory(w http.ResponseWriter, r *http.Request) {
 		Query     string `json:"query"`
 		Text      string `json:"text"`
 		URN       string `json:"urn"`
+		Trigger   string `json:"trigger"`
 	}
 	_ = json.Unmarshal(raw, &envelope)
 	d.mu.Lock()
@@ -61,7 +64,7 @@ func (d *Double) memory(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "not_found")
 		return
 	}
-	d.memoryCalls = append(d.memoryCalls, MemoryCall{Op: op, RequestID: envelope.RequestID, ConversationID: conversationID})
+	d.memoryCalls = append(d.memoryCalls, MemoryCall{Op: op, RequestID: envelope.RequestID, ConversationID: conversationID, Trigger: envelope.Trigger})
 	if d.facts == nil {
 		d.facts = map[string][]*doubleFact{}
 	}

@@ -550,7 +550,15 @@ type MemoryRecallRequest struct {
 	Query      string `json:"query"`
 	Limit      int    `json:"limit,omitempty"`
 	DeadlineMS int    `json:"deadlineMs,omitempty"`
+	// Trigger is who asked (#3509): `prefetch` — the plugin recalled before the
+	// agent answered — or `model`. Sent only to a platform that lists
+	// `recallTrigger`; the companion drops it otherwise.
+	Trigger string `json:"trigger,omitempty"`
 }
+
+// PlatformFeatureRecallTrigger is the platform feature that admits a recall's
+// `trigger` (#3509).
+const PlatformFeatureRecallTrigger = "recallTrigger"
 
 // MemorySource is who a fact came from: `remembered` or `member_written`.
 type MemorySource struct {

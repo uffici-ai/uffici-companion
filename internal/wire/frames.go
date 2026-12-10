@@ -327,6 +327,12 @@ const FeatureStatusReport = "statusReport"
 // older companion's schema refuses it and the whole report with it.
 const FeatureStatusDetail = "statusDetail"
 
+// FeatureRecallTrigger says a `memory.recall` may carry `trigger` (#3509):
+// `prefetch` when the plugin recalled before the agent answered. Announced only
+// beside FeatureMemory; a plugin sends the field only to a companion that
+// announced this, because an older companion's schema refuses it.
+const FeatureRecallTrigger = "recallTrigger"
+
 // Cause is the recorded human cause a request answers.
 type Cause struct {
 	EntryID  string `json:"entryId"`
