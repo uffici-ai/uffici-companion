@@ -273,7 +273,9 @@ func newReleaseServer(t *testing.T, repo, token string, assets map[string][]byte
 	// API: /repos/uffici-ai/<repo>/releases/latest|tags/vX and /assets/<name>?v=<version>
 	mux.HandleFunc("/repos/uffici-ai/"+repo+"/releases/", func(w http.ResponseWriter, r *http.Request) {
 		rs.hits = append(rs.hits, r.URL.Path)
-		if r.Header.Get("Authorization") != "Bearer "+token {
+		// GitHub's API answers a PUBLIC repository without a token, and a
+		// private one only with it.
+		if token != "" && r.Header.Get("Authorization") != "Bearer "+token {
 			http.Error(w, "auth", http.StatusNotFound)
 			return
 		}
@@ -838,7 +840,26 @@ func TestRunRefusals(t *testing.T) {
 	t.Run("lingering granted says nothing about a refusal (#3512 review)", func(t *testing.T) {
 		r := newRig(t, goodManifest(), false)
 		code := Run(context.Background(), r.opts, r.out)
-		if code != ExitOK || !r.runner.ran("loginctl") || strings.Contains(r.out.String(), "sudo loginctl") {
+		if code != ExitOK || !r.runner.ran("loginctl enable-linger") || strings.Contains(r.out.String(), "sudo loginctl") {
+			t.Fatalf("exit %d:\n%s", code, r.out)
+		}
+	})
+	// 🔴 #3532: a user already lingering is told so, and enable-linger — which
+	// polkit refuses without an agent even then — is never run.
+	t.Run("lingering already on is said, and nothing is asked of polkit", func(t *testing.T) {
+		r := newRig(t, goodManifest(), false)
+		r.runner.answers["loginctl show-user 1000 --property=Linger --value"] = "yes\n"
+		r.runner.fail["loginctl enable-linger"] = true
+		code := Run(context.Background(), r.opts, r.out)
+		if code != ExitOK || r.runner.ran("loginctl enable-linger") || strings.Contains(r.out.String(), "sudo loginctl") ||
+			!strings.Contains(r.out.String(), "lingering is already on for this user") || !r.runner.ran("systemctl --user restart") {
+			t.Fatalf("exit %d:\n%s", code, r.out)
+		}
+	})
+	t.Run("a user not lingering still gets the enable", func(t *testing.T) {
+		r := newRig(t, goodManifest(), false)
+		r.runner.answers["loginctl show-user 1000 --property=Linger --value"] = "no\n"
+		if code := Run(context.Background(), r.opts, r.out); code != ExitOK || !r.runner.ran("loginctl enable-linger") {
 			t.Fatalf("exit %d:\n%s", code, r.out)
 		}
 	})
@@ -860,7 +881,7 @@ func TestRunRefusals(t *testing.T) {
 		r := newRig(t, goodManifest(), false)
 		r.opts.NoService, r.opts.NoPair = true, true
 		r.opts.Release = func(string) Release {
-			return Release{Owner: "o", Repo: "r", BaseURL: "http://127.0.0.1:1", Client: &http.Client{}}
+			return Release{Owner: "o", Repo: "r", BaseURL: "http://127.0.0.1:1", APIURL: "http://127.0.0.1:1", Client: &http.Client{}}
 		}
 		if code := Run(context.Background(), r.opts, r.out); code != ExitFailed {
 			t.Fatalf("exit %d:\n%s", code, r.out)
@@ -1195,5 +1216,24 @@ func TestRunNamesThePluginTheHarnessKeepsOnARerun(t *testing.T) {
 				t.Fatalf("lacks %q:\n%s", tc.want, r.out)
 			}
 		})
+	}
+}
+
+// 🔴 #3537 review: setup with no plugin version and no stable plugin release
+// refuses by the one sentence, as upgrade does — never a generic not-found.
+func TestSetupWithNoStablePluginReleaseRefusesByName(t *testing.T) {
+	r := newRig(t, goodManifest(), false)
+	r.opts.NoService, r.opts.NoPair = true, true
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	r.opts.Release = func(string) Release {
+		return Release{Owner: "uffici-ai", Repo: "uffici-for-hermes", BaseURL: srv.URL, APIURL: srv.URL, Client: srv.Client()}
+	}
+	if code := Run(context.Background(), r.opts, r.out); code != ExitConfig ||
+		!strings.Contains(r.out.String(), "uffici setup: no stable release of uffici-for-hermes exists yet") {
+		t.Fatalf("exit %d:\n%s", code, r.out)
+	}
+	if _, err := os.Stat(r.home); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the harness home was touched")
 	}
 }

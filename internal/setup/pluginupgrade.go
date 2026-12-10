@@ -80,7 +80,7 @@ func upgradePluginProcess(ctx context.Context, opts UpgradeOptions, record Recor
 		return ExitOK
 	}
 	if pluginMoved {
-		helloAt, code := waitForPluginStart(ctx, opts, plugin.target, say)
+		helloAt, code := waitForPluginStart(ctx, opts, "uffici upgrade", plugin.target, say)
 		if code != ExitOK {
 			return code
 		}
@@ -108,7 +108,7 @@ func doctorAfterUpgrade(ctx context.Context, opts UpgradeOptions, say func(strin
 // waitForPluginStart waits for the record's pendingUpgrade to clear: the new
 // plugin said hello, or the companion rolled it back. It answers the instant
 // the hello was accepted, which the ready wait counts from.
-func waitForPluginStart(ctx context.Context, opts UpgradeOptions, target string, say func(string, ...any)) (time.Time, int) {
+func waitForPluginStart(ctx context.Context, opts UpgradeOptions, command, target string, say func(string, ...any)) (time.Time, int) {
 	bound := opts.PendingWait
 	if bound == 0 {
 		bound = DefaultPendingWait
@@ -119,7 +119,7 @@ func waitForPluginStart(ctx context.Context, opts UpgradeOptions, target string,
 		current, err := ReadRecord(opts.CompanionHome)
 		if err == nil && !current.PendingUpgrade {
 			if current.RolledBackPluginVersion == target {
-				say("uffici upgrade: plugin %s did not start, and the companion went back to %s", target, current.PluginVersion)
+				say(command+": plugin %s did not start, and the companion went back to %s", target, current.PluginVersion)
 				return time.Time{}, ExitFailed
 			}
 			say("done: plugin %s started", target)
@@ -129,7 +129,7 @@ func waitForPluginStart(ctx context.Context, opts UpgradeOptions, target string,
 			return current.PluginHelloAt, ExitOK
 		}
 		if time.Now().After(deadline) {
-			say("uffici upgrade: plugin %s has not said hello after %s — see uffici doctor", target, bound)
+			say(command+": plugin %s has not said hello after %s — see uffici doctor", target, bound)
 			return time.Time{}, ExitFailed
 		}
 		if err := waits.Sleep(ctx, 250*time.Millisecond); err != nil {
@@ -186,6 +186,12 @@ func upgradePluginStep(ctx context.Context, opts UpgradeOptions, record Record, 
 	asset := pluginAsset(record.Plugin, record.Harness)
 	if opts.DryRun {
 		return record, false, nil
+	}
+	// The target is the folder this machine kept (#3527): a downgrade left the
+	// newer version there, and going forward again takes it back the same way.
+	if record.PreviousPluginPath != "" && record.PreviousPluginVersion == strings.TrimPrefix(target, "v") {
+		next, err := keptPluginStep(ctx, opts, record, out)
+		return next, false, err
 	}
 	_, _ = fmt.Fprintf(out, "fetching %s from %s\n", asset, release.Describe())
 	data, signedVersion, err := release.FetchSigned(ctx, asset)

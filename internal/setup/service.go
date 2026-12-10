@@ -142,6 +142,12 @@ func xmlEscape(s string) string {
 // LingerCommand keeps the user's systemd manager running with no session open.
 var LingerCommand = []string{"loginctl", "enable-linger"}
 
+// LingerQuery asks systemd-logind whether a user already lingers (#3532).
+var LingerQuery = []string{"loginctl", "show-user"}
+
+// lingerOnAlready is said when the user already lingers.
+const lingerOnAlready = "lingering is already on for this user: the companion keeps running after you log out"
+
 // lingerHint is what the person runs when setup could not turn lingering on.
 const lingerHint = "lingering was refused: run `sudo loginctl enable-linger $USER` once, or the companion stops when you log out"
 

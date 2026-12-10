@@ -53,6 +53,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "upgrade" || args[0] == "update") {
 		return upgradeCommand(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "downgrade" {
+		return downgradeCommand(args[1:], stdout, stderr)
+	}
 	flags := flag.NewFlagSet("uffici", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	showVersion := flags.Bool("version", false, "print the version and exit")
@@ -175,13 +178,28 @@ func pair(args []string, stdout, stderr io.Writer) int {
 // `curl | sh` feeds stdin never answers — and reports no answer when there is no
 // terminal at all (#2278).
 func terminalConfirm(out io.Writer) func(string) (bool, bool) {
+	return askOn(openTTY, out, true)
+}
+
+// goBackConfirm is downgrade's question (#3537 review): the same terminal, but
+// an empty answer — Enter at "[y/N]" — is NO.
+func goBackConfirm(open func() (io.ReadCloser, error), out io.Writer) func(string) (bool, bool) {
+	return askOn(open, out, false)
+}
+
+// openTTY opens this process's terminal.
+func openTTY() (io.ReadCloser, error) { return os.Open("/dev/tty") }
+
+// askOn asks on what open answers, an empty answer meaning defaultYes; no
+// terminal is no answer.
+func askOn(open func() (io.ReadCloser, error), out io.Writer, defaultYes bool) func(string) (bool, bool) {
 	return func(question string) (bool, bool) {
-		tty, err := os.Open("/dev/tty")
+		tty, err := open()
 		if err != nil {
 			return false, false
 		}
 		defer func() { _ = tty.Close() }()
-		return setup.AskRestart(tty, out, question)
+		return setup.AskYesNo(tty, out, question, defaultYes)
 	}
 }
 
@@ -323,8 +341,8 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 	harnessVersion := flags.String("harness-version", "unknown", "that harness's version, as the admin sees it when approving the pairing")
 	harnessHome := flags.String("harness-home", "", "the harness's home directory (default: the manifest's variable, then its default)")
 	gatewayURL := flags.String("gateway-url", "", "the agents gateway's https origin (default $UFFICI_GATEWAY_URL, then the one recorded here, then "+setup.DefaultGatewayURL+")")
-	version := flags.String("version", "", "the release the installer chose for this machine; the plugin follows it unless --plugin-version pins its own (default: the version the agents gateway names, else the latest)")
-	pluginVersion := flags.String("plugin-version", "", "pin the plugin release (default: --version, else the version the agents gateway names, else the latest)")
+	version := flags.String("version", "", "the release the installer chose for this machine; the plugin follows it unless --plugin-version pins its own (default: the latest stable release)")
+	pluginVersion := flags.String("plugin-version", "", "pin the plugin release (default: --version, else the latest stable release)")
 	noPair := flags.Bool("no-pair", false, "skip pairing (the key is already in place, or mounted)")
 	noService := flags.Bool("no-service", false, "skip installing the companion as a service")
 	yes := flags.Bool("yes", false, "install the key without asking which agent and org it is for")
@@ -519,8 +537,8 @@ func upgradeCommand(args []string, stdout, stderr io.Writer) int {
 	home := flags.String("home", "", "the companion's home directory (default $UFFICI_HOME or ~/.uffici)")
 	check := flags.Bool("check", false, "only report installed versus latest: exit 0 when current, 10 when an upgrade exists")
 	dryRun := flags.Bool("dry-run", false, "announce every step and perform none")
-	version := flags.String("version", "", "pin the companion release (default: the version the agents gateway names, else the latest); also how a newer build is replaced on purpose")
-	pluginVersion := flags.String("plugin-version", "", "pin the plugin release (default: the version the agents gateway names, else the latest)")
+	version := flags.String("version", "", "install a NEWER companion release by name, a development train included (default: the latest stable release); upgrade only moves forward — uffici downgrade goes back one release")
+	pluginVersion := flags.String("plugin-version", "", "install a newer plugin release by name (default: --version, else the latest stable release)")
 	gatewayURL := flags.String("gateway-url", "", "the agents gateway's https origin (default $UFFICI_GATEWAY_URL, then the one recorded here, then "+setup.DefaultGatewayURL+")")
 	// Set by the replaced binary when it hands over to the new one: the version
 	// it had, for the before → after line. Not for people.
@@ -539,9 +557,46 @@ func upgradeCommand(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "uffici upgrade: unexpected argument %q\n", flags.Arg(0))
 		return setup.ExitConfig
 	}
-	if runtime.GOOS == "windows" {
-		_, _ = fmt.Fprintln(stderr, "uffici upgrade: Windows is not supported; see the README for the platforms that are")
+	opts, ctx, stop, code := machineOptions("uffici upgrade", *home, stdout, stderr)
+	if code != setup.ExitOK {
+		return code
+	}
+	defer stop()
+	opts.Check, opts.DryRun, opts.Version, opts.PluginVersion, opts.GatewayURL = *check, *dryRun, *version, *pluginVersion, *gatewayURL
+	opts.FromVersion, opts.RestartHarness = *fromVersion, restartChoice
+	return setup.Upgrade(ctx, opts, stdout)
+}
+
+// downgradeCommand is `uffici downgrade` (#3527): one released version back,
+// the companion and its plugin, no version argument.
+func downgradeCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("uffici downgrade", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	home := flags.String("home", "", "the companion's home directory (default $UFFICI_HOME or ~/.uffici)")
+	dryRun := flags.Bool("dry-run", false, "say where one release back is and what would change, and change nothing")
+	yes := flags.Bool("yes", false, "go back one release without asking")
+	if err := flags.Parse(args); err != nil {
 		return setup.ExitConfig
+	}
+	if flags.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "uffici downgrade: unexpected argument %q — downgrade takes no version: it goes back one release; run it again to go back further\n", flags.Arg(0))
+		return setup.ExitConfig
+	}
+	opts, ctx, stop, code := machineOptions("uffici downgrade", *home, stdout, stderr)
+	if code != setup.ExitOK {
+		return code
+	}
+	defer stop()
+	opts.DryRun = *dryRun
+	return setup.Downgrade(ctx, setup.DowngradeOptions{UpgradeOptions: opts, Yes: *yes, ConfirmGoBack: goBackConfirm(openTTY, stdout)}, stdout)
+}
+
+// machineOptions is what upgrade and downgrade both act through: this binary,
+// this home, the releases and their signatures, the service and the doctor.
+func machineOptions(name, home string, stdout, stderr io.Writer) (setup.UpgradeOptions, context.Context, context.CancelFunc, int) {
+	if runtime.GOOS == "windows" {
+		_, _ = fmt.Fprintf(stderr, "%s: Windows is not supported; see the README for the platforms that are\n", name)
+		return setup.UpgradeOptions{}, nil, nil, setup.ExitConfig
 	}
 	// The record names the agents host; the doctor's environment is set from
 	// it below, once it has been read.
@@ -550,36 +605,37 @@ func upgradeCommand(args []string, stdout, stderr io.Writer) int {
 			return "fixture"
 		}
 		return os.Getenv(key)
-	}, app.Config{Home: *home, Version: build.Version()})
+	}, app.Config{Home: home, Version: build.Version()})
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "uffici upgrade: %v\n", err)
-		return setup.ExitConfig
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return setup.UpgradeOptions{}, nil, nil, setup.ExitConfig
 	}
 	binary, err := os.Executable()
 	if err == nil {
 		binary, err = filepath.EvalSymlinks(binary)
 	}
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "uffici upgrade: cannot find this binary's path: %v\n", err)
-		return setup.ExitFailed
+		_, _ = fmt.Fprintf(stderr, "%s: cannot find this binary's path: %v\n", name, err)
+		return setup.UpgradeOptions{}, nil, nil, setup.ExitFailed
 	}
 	userHome, err := os.UserHomeDir()
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "uffici upgrade: cannot find your home directory: %v\n", err)
-		return setup.ExitFailed
+		_, _ = fmt.Fprintf(stderr, "%s: cannot find your home directory: %v\n", name, err)
+		return setup.UpgradeOptions{}, nil, nil, setup.ExitFailed
 	}
 	client, err := app.HTTPClient(os.Getenv("UFFICI_CA_FILE"))
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "uffici upgrade: %v\n", err)
-		return setup.ExitConfig
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return setup.UpgradeOptions{}, nil, nil, setup.ExitConfig
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
 	verifier, devIdentity := releaseSignatures(resolved.Home, os.Getenv, stdout)
-	return setup.Upgrade(ctx, setup.UpgradeOptions{
-		Check: *check, DryRun: *dryRun, Version: *version, PluginVersion: *pluginVersion, GatewayURL: *gatewayURL,
-		Current: build.Version(), FromVersion: *fromVersion,
-		RestartHarness: restartChoice, Confirm: terminalConfirm(stdout), Pause: terminalPause(stdout),
+	// The doctor waits for this binary's version — or, after a downgrade, for
+	// the older one now on disk.
+	expect := build.Version()
+	opts := setup.UpgradeOptions{
+		Current: build.Version(), ExpectRunning: func(version string) { expect = version },
+		Confirm: terminalConfirm(stdout), Pause: terminalPause(stdout),
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, UserHome: userHome, CompanionHome: resolved.Home,
 		Binary: binary, UID: strconv.Itoa(os.Getuid()),
 		Env: os.Getenv, LookPath: exec.LookPath, Runner: setup.ExecRunner{},
@@ -608,7 +664,7 @@ func upgradeCommand(args []string, stdout, stderr io.Writer) int {
 			record, err := setup.ReadRecord(resolved.Home)
 			if err != nil || record.GatewayURL == "" {
 				// Set up with neither service nor pairing: nothing to prove.
-				_, _ = fmt.Fprintln(stdout, "uffici upgrade: no agents host is recorded, so the doctor has nothing to prove")
+				_, _ = fmt.Fprintf(stdout, "%s: no agents host is recorded, so the doctor has nothing to prove\n", name)
 				return setup.ExitOK
 			}
 			doctorConfig, err := app.LoadConfig(func(key string) string {
@@ -621,16 +677,17 @@ func upgradeCommand(args []string, stdout, stderr io.Writer) int {
 				return os.Getenv(key)
 			}, app.Config{Home: resolved.Home, Version: build.Version()})
 			if err != nil {
-				_, _ = fmt.Fprintf(stdout, "uffici upgrade: %v\n", err)
+				_, _ = fmt.Fprintf(stdout, "%s: %v\n", name, err)
 				return setup.ExitConfig
 			}
 			options := app.DoctorOptions{}
 			if record.Service {
-				options = app.DoctorOptions{AwaitCompanion: setupAwaitCompanion, ExpectVersion: build.Version()}
+				options = app.DoctorOptions{AwaitCompanion: setupAwaitCompanion, ExpectVersion: expect}
 			}
 			return app.DoctorWith(ctx, doctorConfig, stdout, options)
 		},
-	}, stdout)
+	}
+	return opts, ctx, stop, setup.ExitOK
 }
 
 // PairingCodeEnv carries the portal's pairing code into `uffici setup` without

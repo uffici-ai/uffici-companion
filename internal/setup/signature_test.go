@@ -444,10 +444,10 @@ func TestUpgradeRefusesALatestThatIsAnOlderSignedRelease(t *testing.T) {
 	r := newUpgradeRig(t, "0.5.0", "0.5.0")
 	// Someone who can write releases marks a genuine, signed, older one latest.
 	r.publishBoth(t, "0.4.0", true)
-	if code := Upgrade(context.Background(), r.opts, r.out); code == ExitOK {
-		t.Fatalf("an older latest was installed:\n%s", r.out)
+	if code := Upgrade(context.Background(), r.opts, r.out); code != ExitOK {
+		t.Fatalf("exit %d:\n%s", code, r.out)
 	}
-	if !strings.Contains(r.out.String(), "never downgrades") {
+	if !strings.Contains(r.out.String(), "upgrade only moves forward") {
 		t.Fatalf("the refusal does not say why:\n%s", r.out)
 	}
 	if r.binary(t) != "old binary" || len(r.execs) != 0 || r.runner.ran("hermes") {

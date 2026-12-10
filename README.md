@@ -151,15 +151,16 @@ companion and the plugin and keeps the key it has.
 ### Upgrade it
 
 ```sh
-uffici upgrade           # the companion and the plugin, to the release your gateway names
+uffici upgrade           # the companion and the plugin, to the latest stable release
 uffici upgrade --check   # only say what is installed and what is released
+uffici downgrade         # the companion and the plugin, one release back
 ```
 
 `uffici update` is the same command, under the name harnesses use for theirs.
 
 `uffici upgrade` needs no flags: `uffici setup` remembers the harness, its home and your agents
 host in `$UFFICI_HOME/setup.json` (no key, code or token). It downloads the companion release
-your agents gateway names (see [Which version you get](#which-version-you-get)) for this machine, verifies the release's signature and the archive against its checksum list, and swaps it in beside the
+(see [Which version you get](#which-version-you-get)) for this machine, verifies the release's signature and the archive against its checksum list, and swaps it in beside the
 old one, so a failed download or check leaves the installed binary untouched. The new binary
 then installs the plugin from the same release, sets the harness's configuration again,
 restarts the companion's service, asks whether to restart the harness (as setup does: it
@@ -167,9 +168,8 @@ restarts a harness that runs as a service, and walks you through restarting one 
 yourself), runs the doctor, and prints
 what moved from which version to which. It keeps the agent key and never pairs.
 
-- `--check` changes nothing: it names the gateway, the channel and the version that gateway
-  names, and exits 0 when everything is current and 10 when an upgrade exists, so a
-  scheduled job can ask.
+- `--check` changes nothing: it names the gateway and the version it runs, and exits 0 when
+  everything is current and 10 when an upgrade exists, so a scheduled job can ask.
 - `--restart-harness` restarts the harness without asking; `--no-restart-harness` never
   does. With neither and no terminal — a scheduled job — the harness is left alone, so a
   scheduled upgrade that should restart it passes `--restart-harness`. Both flags arrived in
@@ -185,33 +185,50 @@ what moved from which version to which. It keeps the agent key and never pairs.
 - A release whose files are not downloadable yet is reported by the request that found
   them missing: the release listing or the download. A listing that does not name the file
   yet is read again, up to three times, before it is reported.
-- It follows the version your gateway names up or down. When it falls back to the latest
-  release, it never downgrades. `--version X.Y.Z` (and `--plugin-version X.Y.Z`) installs a
-  given release on purpose, including over a build newer than the latest.
+- It only moves forward. `--version X.Y.Z` (and `--plugin-version X.Y.Z`) installs a newer
+  release by name, a development build included; a version older than the installed one is
+  refused, and `uffici downgrade` is the way back.
 - `--gateway-url <url>` asks a different agents gateway, and remembers it for the service and
   for the next run.
 - A machine set up before `setup.json` existed has nothing to read: run `uffici setup` once
   (with `--no-pair`, it keeps the key), then upgrade from then on.
 
+### Go back one release
+
+```sh
+uffici downgrade         # asks first; --yes goes ahead without asking
+uffici downgrade --dry-run
+```
+
+`uffici downgrade` moves the companion and its plugin one released version back: to the
+newest release older than the one installed. From a stable release that is the stable
+release before it; from a development build, the build before it. It takes no version: to go
+back further, run it again. It prints what moves first, for example
+`companion 1.3.0 → 1.2.0, plugin uffici-for-acp 1.3.0 → 1.2.0 (the release before 1.3.0)`.
+
+It verifies the older companion first, then puts the plugin back, and only then replaces the
+companion and restarts it — so a refusal at any step leaves both as they were, and says so. A
+plugin that runs as its own process goes back to the folder the machine kept from its last
+upgrade, after that folder's install steps run again; the version it leaves is kept in turn,
+so `uffici upgrade` can come forward again the same way. With no terminal it changes nothing
+unless you pass `--yes`.
+
 ### Which version you get
 
-Your agents gateway names the release its machines run, and every run — the install line,
-`uffici setup` and `uffici upgrade` — asks it first. That version is installed exactly, for
-the companion and the plugin alike: when your environment moves forward your machine follows,
-and when it is rolled back your machine is rolled back with it. The order is:
+The install line, `uffici setup` and `uffici upgrade` install:
 
-1. A version you pin: `--version` and `--plugin-version` (or `UFFICI_VERSION` for the
+1. The version you name: `--version` and `--plugin-version` (or `UFFICI_VERSION` for the
    install line, which puts the binary in `$UFFICI_INSTALL_PREFIX/bin`, `~/.local/bin` by
-   default).
-2. The version your agents gateway names.
-3. The latest release, when the gateway cannot be reached or names no version. On this path
-   an upgrade never downgrades.
+   default). A development build or a release candidate is installed only this way. For
+   `uffici upgrade` the version must be newer than the installed one.
+2. Otherwise the latest stable release. When there is none yet, nothing is installed and the
+   run says to name the build.
 
-Every run prints one line saying which of these chose the version, and why. `uffici upgrade
---check` and `uffici doctor` show the channel and the version the gateway names. A release's
-files are published a few minutes after the release is named, so a machine that upgrades in
-that window is told that the release has no files yet and to try again in a few minutes;
-nothing on the machine changes.
+Your agents gateway is asked what it runs, and every run prints it in one line, but it never
+chooses the version: one program behaves the same against every gateway. `uffici upgrade
+--check` and `uffici doctor` show it too. A release's files are published a few minutes after
+it is tagged, so a machine that installs it in that window is told that the release has no
+files yet and to try again in a few minutes; nothing on the machine changes.
 
 ### Which gateway
 
@@ -650,8 +667,9 @@ and a scripted stand-in for Uffici lets a plugin be tested without an account
   yourself. Its fence around the [workspace](#the-workspace) is enforced by the program, not by
   the operating system. `uffici setup` and `uffici upgrade` run the harness's own commands,
   edit its configuration and its `.env`, and install user services; nothing runs as root.
-- Your agents gateway chooses which signed release `uffici upgrade` installs, up or down (see
-  [Which version you get](#which-version-you-get)); `--version` pins one instead.
+- `uffici upgrade` installs the latest stable signed release, or a newer one you name, and
+  only moves forward; `uffici downgrade` goes back one release (see
+  [Which version you get](#which-version-you-get)).
 - Each release is built in this repository by its own workflow, from the tag, and ships with
   a checksum list, a keyless Sigstore signature bundle and a build attestation, so you can
   verify that what you run was built from this source by that run:
@@ -677,8 +695,7 @@ repository became public.
   so no API budget is spent; through the API only with `UFFICI_GITHUB_TOKEN`) and checks the
   signature against exactly that tag; `uffici setup` and `uffici upgrade` take the version
   from the signature itself, so a plugin whose manifest names another version is refused and
-  an older release marked latest is never an upgrade (`uffici upgrade` never moves down
-  unless you pin a version). `uffici setup` and
+  an older release marked latest is never an upgrade (`uffici upgrade` never moves down). `uffici setup` and
   `uffici upgrade` check it in Go with [sigstore-go](https://github.com/sigstore/sigstore-go)
   for the companion and for the plugin (whose release signs its archive, held to its own
   release workflow the same way), and refuse — never warn and install — when it does not
@@ -743,7 +760,7 @@ Layout, for readers:
 
 ```text
 install.sh           the one-line installer: fetch, verify, install, hand over to `uffici setup`
-cmd/uffici/          the command: `run`, `pair`, `doctor`, `setup`, `upgrade`
+cmd/uffici/          the command: `run`, `pair`, `doctor`, `setup`, `upgrade`, `downgrade`
 internal/            the daemon; `internal/setup/` is the installer's second half
 protocol/v1/         the Uffici-to-companion contract: JSON Schemas and examples
 wire/v1/             the local wire's contract: JSON Schemas and examples

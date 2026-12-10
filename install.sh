@@ -21,7 +21,7 @@
 #     | UFFICI_PAIRING_CODE=XXXX-XXXX sh -s -- --plugin <plugin> --harness <kind> --gateway-url https://agents.uffici.ai
 #
 # This script does exactly one thing itself: it fetches the companion binary for
-# this machine — the release your agents gateway names, else the latest — checks
+# this machine — the latest stable release, or the version you name — checks
 # the release's signature (with cosign, when it is on the PATH) and the archive
 # against the release's checksum list, and puts it on your PATH. Everything else — the service, the
 # pairing, your harness's plugin, the doctor — is `uffici setup`, which this
@@ -33,7 +33,8 @@
 #   UFFICI_PAIRING_CODE     the pairing code from the portal (XXXX-XXXX), handed to `uffici setup`;
 #                           `--pairing-code` still works, but puts the code in the process list
 #   UFFICI_INSTALL_PREFIX   where the binary goes (default ~/.local; the binary is <prefix>/bin/uffici)
-#   UFFICI_VERSION          pin a release (default: the one the agents gateway names, else the latest)
+#   UFFICI_VERSION          install this release by name, a development build included (default: the
+#                           latest stable release; what the agents gateway runs is told, never installed)
 #   UFFICI_GATEWAY_URL      the agents gateway, if not given as --gateway-url (default: the one a
 #                           previous setup recorded, else https://agents.uffici.ai)
 #   UFFICI_GITHUB_TOKEN     a GitHub token, only for a release in a private repository
@@ -195,8 +196,9 @@ main() {
 
   if [ -n "$version_arg" ]; then version="$version_arg"; version_from="--version"; fi
   if [ -n "$version" ]; then
-    say "version: $version, pinned with $version_from"
+    say "version: $version, named with $version_from"
   else
+    say "version: the latest stable release"
     ask_gateway
   fi
 
@@ -231,9 +233,8 @@ main() {
   [ -f "$work/unpacked/uffici" ] || die "the archive holds no uffici binary"
   chmod 0755 "$work/unpacked/uffici"
 
-  # The version travels to setup, so the plugin follows the same release — to a
-  # binary that knows the flag: a gateway rolled back to an older release names
-  # one whose setup would refuse it.
+  # A named version travels to setup, so the plugin follows the same release —
+  # to a binary that knows the flag: an older release's setup would refuse it.
   if [ -n "$version" ] && [ -z "$version_arg" ]; then
     if "$work/unpacked/uffici" setup -h 2>&1 | grep -q '^  -version'; then
       set -- "$@" --version "$version"
@@ -283,28 +284,34 @@ main() {
 }
 
 # ask_gateway asks the agents gateway which release its machines run
-# (`GET <gateway>/v1/release`) and sets `version` to it; on no answer, or no
-# version named, `version` stays empty — the latest release — and ONE line says
-# which path chose it and why. 🔴 The GitHub token is never sent to it.
+# (`GET <gateway>/v1/release`) and says it in ONE line — information only: no
+# version named installs the latest stable release, whatever the gateway runs,
+# so one script behaves the same against every agents gateway.
+# 🔴 The GitHub token is never sent to it.
 ask_gateway() {
-  secure_origin "$gateway" || { say "version: the latest release — the agents gateway $gateway is not an https origin"; return 0; }
+  secure_origin "$gateway" || { say "the agents gateway $gateway is not an https origin"; return 0; }
   answer=$(curl -fsS --max-time 10 -H "Accept: application/json" "$gateway/v1/release" 2>/dev/null) || {
-    say "version: the latest release — the agents gateway $gateway could not be reached"
+    say "the agents gateway $gateway could not be reached"
     return 0
   }
   flat=$(printf '%s' "$answer" | tr -d '\n\r\t ')
   channel=$(printf '%s' "$flat" | sed -n 's/.*"channel":"\([a-z]*\)".*/\1/p')
   named=$(printf '%s' "$flat" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
   if [ -z "$channel" ]; then
-    say "version: the latest release — the agents gateway $gateway sent an answer that is not a release"
+    say "the agents gateway $gateway sent an answer that is not a release"
   elif [ -z "$named" ]; then
-    say "version: the latest release — the agents gateway $gateway (channel $channel) names no version"
+    say "the agents gateway $gateway (channel $channel) names no version"
   elif ! printf '%s\n' "$named" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-    say "version: the latest release — the agents gateway $gateway names \"$named\", which is not a release version"
+    say "the agents gateway $gateway names \"$named\", which is not a release version"
   else
-    version="$named"
-    say "version: $version, named by the agents gateway $gateway (channel $channel)"
+    say "the agents gateway $gateway runs $named (channel $channel); to install that build instead, name it: UFFICI_VERSION=$named"
   fi
+}
+
+# no_stable_release is the refusal when no version was named and the
+# repository has no stable release: never a fallback to a prerelease.
+no_stable_release() {
+  die "no stable release of ${repo##*/} exists yet — name the build to install with --version <v> (uffici upgrade, uffici setup or the installer), or UFFICI_VERSION=<v> in front of the installer" 2
 }
 
 # no_assets_yet <asset name> is the refusal for a named release whose files are
@@ -326,7 +333,8 @@ fetch() {
     listing=$(printf 'header = "Authorization: Bearer %s"\nheader = "Accept: application/vnd.github+json"\n' "$token" \
       | curl -fsSL -K - "$api/repos/$repo/releases/$rel") || {
       [ -n "$version" ] && no_assets_yet "$1"
-      die "the release listing of $repo could not be read (is the token right, is there a release?)"
+      [ -z "$release_tag" ] && no_stable_release
+      die "the release listing of $repo could not be read (is the token right?)"
     }
     # Flatten the JSON, drop the nested objects an asset carries (its
     # uploader), then take the `url` of the object whose `name` is the asset.
@@ -347,7 +355,8 @@ fetch() {
     if [ -n "${version:-$release_tag}" ]; then dl_path="releases/download/v${version:-$release_tag}/$1"; else dl_path="releases/latest/download/$1"; fi
     curl -fsSL -o "$2" "$base/$repo/$dl_path" || {
       [ -n "$version" ] && no_assets_yet "$1"
-      die "downloading $1 from $repo failed (is there such a release? see $base/$repo/releases)"
+      [ -z "$release_tag" ] && no_stable_release
+      die "downloading $1 from $repo failed (see $base/$repo/releases)"
     }
   fi
 }
@@ -401,19 +410,19 @@ secure_origin() {
 resolve_latest_tag() {
   if [ -n "$token" ]; then
     listing=$(printf 'header = "Authorization: Bearer %s"\nheader = "Accept: application/vnd.github+json"\n' "$token" \
-      | curl -fsSL -K - "$api/repos/$repo/releases/latest") \
-      || die "the latest release of $repo could not be read to name the tag its signature must carry"
+      | curl -fsSL -K - "$api/repos/$repo/releases/latest") || no_stable_release
     release_tag=$(printf '%s' "$listing" | tr -d '\n\r\t ' \
       | sed -n 's/.*"tag_name":"v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' | head -n 1)
   else
     # -I: the headers only; no -L: the redirect itself is the answer.
-    headers=$(curl -fsSI "$base/$repo/releases/latest") \
-      || die "the latest release of $repo could not be read to name the tag its signature must carry (is there a release? see $base/$repo/releases)"
+    headers=$(curl -fsSI "$base/$repo/releases/latest") || no_stable_release
     release_tag=$(printf '%s\n' "$headers" | tr -d '\r' \
       | sed -n 's|^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*[^[:space:]]*/releases/tag/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*$|\1|p' \
       | head -n 1)
   fi
-  [ -n "$release_tag" ] || die "the latest release of $repo names no release tag — refusing to verify it against a guess"
+  # With no stable release, GitHub's `releases/latest` redirects to the list of
+  # releases rather than a tag: never a guess, and never a prerelease.
+  [ -n "$release_tag" ] || no_stable_release
 }
 
 sha256_of() {

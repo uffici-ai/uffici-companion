@@ -55,11 +55,11 @@ type Options struct {
 	GatewayURL, GatewayFrom string
 	// PluginVersion pins the plugin release. Version is the release the
 	// installer chose for the whole train (`--version`), which the plugin
-	// follows when it is not pinned itself. With neither, the version the agents
-	// gateway names, else the latest (#2382).
+	// follows when it is not pinned itself. With neither, the latest stable
+	// release (#3527).
 	PluginVersion, Version string
-	// Gateway asks the agents gateway which release its machines run; nil asks
-	// through the plugin's Release (Release.GatewayVersion).
+	// Gateway asks the agents gateway which release its machines run, for the
+	// line that tells it (#3527); nil asks through the plugin's Release.
 	Gateway func(ctx context.Context, gatewayURL string) (GatewayRelease, error)
 	// PairingCode is the code in the command the portal gave (#2209). With it,
 	// pairing runs even when a key is already in place: running a fresh command
@@ -112,18 +112,25 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	if opts.GatewayURL != "" {
 		_, _ = fmt.Fprintf(out, "agents gateway: %s (%s)\n", opts.GatewayURL, NonEmpty(opts.GatewayFrom, "from --gateway-url"))
 	}
-	// The plugin's version: a pin, else the train's, else what the gateway names,
-	// else the latest — and one line saying which path chose it.
+	// The plugin's version: a pin, else the train's, else the latest STABLE
+	// release (#3527) — what the agents gateway runs is told, never installed.
 	if opts.Harness != "" && opts.PluginDir == "" {
 		opts.PluginVersion = NonEmpty(opts.PluginVersion, opts.Version)
-		if opts.PluginVersion == "" {
+		if opts.PluginVersion == "" && opts.GatewayURL != "" {
 			ask := opts.Gateway
 			if ask == nil {
 				ask = opts.Release(pluginRepo(opts)).GatewayVersion
 			}
-			choice := askGateway(ctx, ask, opts.GatewayURL)
-			_, _ = fmt.Fprintln(out, choice.Line())
-			opts.PluginVersion = choice.version()
+			_, _ = fmt.Fprintln(out, askGateway(ctx, ask, opts.GatewayURL).Line())
+		}
+		// 🔴 No version yet means the latest STABLE release, and a repository
+		// with none refuses by the one sentence, as upgrade does (#3537 review) —
+		// never the download's generic not-found.
+		if opts.PluginVersion == "" && !opts.DryRun && opts.Release != nil {
+			if _, err := opts.Release(pluginRepo(opts)).LatestVersion(ctx); errors.Is(err, ErrNoStableRelease) {
+				_, _ = fmt.Fprintf(out, "uffici setup: %v\n", err)
+				return ExitConfig
+			}
 		}
 	}
 	// A plugin that is its own process takes its own order (#3254).
@@ -296,6 +303,13 @@ func installService(ctx context.Context, opts Options, do func(string, func() er
 		optional := linger || (argv[0] == "launchctl" && argv[1] == "bootout")
 		what := "run " + strings.Join(argv, " ")
 		if linger {
+			// #3532: polkit refuses enable-linger without an agent even when the
+			// user already lingers, and the hint then reads as a fault. Ask first;
+			// a user already lingering is told so and nothing is run.
+			if !opts.DryRun && lingers(ctx, opts.Runner, opts.UID) {
+				_, _ = fmt.Fprintln(out, lingerOnAlready)
+				continue
+			}
 			what += " — keeps the companion running after you log out"
 		}
 		if err := do(what, func() error {
@@ -313,6 +327,17 @@ func installService(ctx context.Context, opts Options, do func(string, func() er
 		}
 	}
 	return nil
+}
+
+// lingers reports whether systemd-logind already keeps this user's manager
+// running with no session open. An unanswered question is a no: the enable
+// runs, as it always did.
+func lingers(ctx context.Context, runner Runner, uid string) bool {
+	if uid == "" {
+		return false
+	}
+	answer, err := runner.Stdout(ctx, LingerQuery[0], append(append([]string{}, LingerQuery[1:]...), uid, "--property=Linger", "--value")...)
+	return err == nil && strings.TrimSpace(answer) == "yes"
 }
 
 // installedPlugin is what installPlugin put where.

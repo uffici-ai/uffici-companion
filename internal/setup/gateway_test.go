@@ -118,17 +118,19 @@ func TestResolveGatewayFourSteps(t *testing.T) {
 
 // ── uffici upgrade ──────────────────────────────────────────────────────────
 
-func versionLines(out string) int {
+func gatewayLines(out string) int {
 	n := 0
 	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, "version: ") {
+		if strings.HasPrefix(line, "the agents gateway https://agents.example") {
 			n++
 		}
 	}
 	return n
 }
 
-func TestUpgradeTakesTheVersionTheGatewayNames(t *testing.T) {
+// 🔴 #3527: no version named is the latest STABLE release, whatever the agents
+// gateway runs; the gateway's version is told, never installed.
+func TestUpgradeTakesTheLatestStableAndTellsWhatTheGatewayRuns(t *testing.T) {
 	for _, tc := range []struct {
 		name                      string
 		version, pluginVersion    string
@@ -136,25 +138,23 @@ func TestUpgradeTakesTheVersionTheGatewayNames(t *testing.T) {
 		unreachable               bool
 		wantCompanion, wantPlugin string
 		wantLine                  string
-		wantAsked                 int
 	}{
-		{name: "the gateway beats the latest", gateway: "0.6.0-dev.2",
-			wantCompanion: "0.4.0 → 0.6.0-dev.2 available", wantPlugin: "0.4.0 → 0.6.0-dev.2 available",
-			wantLine: "version: 0.6.0-dev.2, named by the agents gateway https://agents.example (channel develop)", wantAsked: 1},
-		{name: "a pin beats the gateway", version: "0.5.0", pluginVersion: "0.5.0", gateway: "0.6.0-dev.2",
+		{name: "the latest stable, not the gateway's train", gateway: "0.6.0-dev.2",
+			wantCompanion: "0.4.0 → 0.5.0 available", wantPlugin: "0.4.0 → 0.5.0 available",
+			wantLine: "the agents gateway https://agents.example runs 0.6.0-dev.2 (channel develop); with no version named, upgrade takes the latest stable release"},
+		{name: "a named version moves forward", version: "0.5.0", pluginVersion: "0.5.0", gateway: "0.6.0-dev.2",
 			wantCompanion: "0.4.0 → 0.5.0 available", wantPlugin: "0.4.0 → 0.5.0 available"},
-		// 🔴 One train: a companion pin pins the plugin too — never the companion at
-		// one version and its plugin at the gateway's (setup's rule, review of #2382).
+		// 🔴 One train: a companion pin pins the plugin too (setup's rule, review of #2382).
 		{name: "a companion pin pins the plugin too", version: "0.4.5", gateway: "0.6.0-dev.2",
 			wantCompanion: "0.4.0 → 0.4.5 available", wantPlugin: "0.4.0 → 0.4.5 available"},
 		{name: "a plugin pin of its own still wins", version: "0.5.0", pluginVersion: "0.4.0", gateway: "0.6.0-dev.2",
 			wantCompanion: "0.4.0 → 0.5.0 available", wantPlugin: "0.4.0 (current)"},
-		{name: "a null version falls back to the latest", gateway: "",
+		{name: "a gateway naming no version", gateway: "",
 			wantCompanion: "0.4.0 → 0.5.0 available", wantPlugin: "0.4.0 → 0.5.0 available",
-			wantLine: "version: the latest release — the agents gateway https://agents.example (channel develop) names no version", wantAsked: 1},
-		{name: "an unreachable gateway falls back to the latest", unreachable: true,
+			wantLine: "the agents gateway https://agents.example (channel develop) names no version"},
+		{name: "an unreachable gateway", unreachable: true,
 			wantCompanion: "0.4.0 → 0.5.0 available", wantPlugin: "0.4.0 → 0.5.0 available",
-			wantLine: "version: the latest release — the agents gateway https://agents.example could not be reached (unreachable)", wantAsked: 1},
+			wantLine: "the agents gateway https://agents.example could not be reached (unreachable)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newUpgradeRig(t, "0.4.0", "0.4.0")
@@ -175,15 +175,12 @@ func TestUpgradeTakesTheVersionTheGatewayNames(t *testing.T) {
 			if !strings.Contains(out, "companion  "+tc.wantCompanion) || !strings.Contains(out, "plugin     "+tc.wantPlugin) {
 				t.Fatalf("want companion %q and plugin %q:\n%s", tc.wantCompanion, tc.wantPlugin, out)
 			}
-			if asked != tc.wantAsked {
-				t.Fatalf("the gateway was asked %d times, want %d", asked, tc.wantAsked)
+			// Asked once, told in ONE line, however many components there are.
+			if asked != 1 || gatewayLines(out) != 1 {
+				t.Fatalf("the gateway was asked %d times and told in %d lines:\n%s", asked, gatewayLines(out), out)
 			}
 			if tc.wantLine != "" && !strings.Contains(out, tc.wantLine) {
 				t.Fatalf("no line %q:\n%s", tc.wantLine, out)
-			}
-			// ONE line names the path, however many components read it.
-			if want := min(tc.wantAsked, 1); versionLines(out) != want {
-				t.Fatalf("%d version lines, want %d:\n%s", versionLines(out), want, out)
 			}
 			if !strings.Contains(out, "agents gateway: https://agents.example (recorded in setup.json)") {
 				t.Fatalf("the gateway and its source are not named:\n%s", out)
@@ -192,38 +189,67 @@ func TestUpgradeTakesTheVersionTheGatewayNames(t *testing.T) {
 	}
 }
 
-// 🔴 A gateway's version is a pin: a rolled-back environment rolls its machines
-// back, where the latest-release path never downgrades.
-func TestUpgradeAGatewayVersionBelowTheInstalledOneMovesDown(t *testing.T) {
-	r := newUpgradeRig(t, "0.6.0", "0.6.0")
-	r.publishBoth(t, "0.5.0", true)
-	r.opts.Gateway = gatewayNaming("main", "0.5.0", nil)
-	if code := Upgrade(context.Background(), r.opts, r.out); code != ExitFailed || len(r.execs) != 1 {
-		t.Fatalf("exit %d, %d execs (the injected Exec returns, so a handover reads as failed):\n%s", code, len(r.execs), r.out)
-	}
-	if r.binary(t) != "new binary 0.5.0" {
-		t.Fatalf("the binary was not moved down to 0.5.0: %q\n%s", r.binary(t), r.out)
-	}
-	if got := strings.Join(r.execs[0], " "); !strings.Contains(got, "--version 0.5.0") || !strings.Contains(got, "--plugin-version 0.5.0") {
-		t.Fatalf("the handover does not pin the gateway's version: %s", got)
-	}
-
-	// Non-vacuity: the same machine on the latest-release path refuses.
-	latest := newUpgradeRig(t, "0.6.0", "0.6.0")
-	latest.publishBoth(t, "0.5.0", true)
-	if code := Upgrade(context.Background(), latest.opts, latest.out); code != ExitConfig || !strings.Contains(latest.out.String(), "never downgrades") {
-		t.Fatalf("the latest path did not refuse the downgrade: exit %d\n%s", code, latest.out)
-	}
+// 🔴 #3527: upgrade only moves forward. A rolled-back cell no longer rolls its
+// machines back; a version named below the installed one is refused by name,
+// and the machine is left exactly as it was.
+func TestUpgradeOnlyMovesForward(t *testing.T) {
+	t.Run("a latest stable release below the installed one leaves it", func(t *testing.T) {
+		r := newUpgradeRig(t, "0.6.0", "0.6.0")
+		r.publishBoth(t, "0.5.0", true)
+		r.opts.Gateway = gatewayNaming("main", "0.5.0", nil)
+		if code := Upgrade(context.Background(), r.opts, r.out); code != ExitOK || len(r.execs) != 0 {
+			t.Fatalf("exit %d, %d execs:\n%s", code, len(r.execs), r.out)
+		}
+		if !strings.Contains(r.out.String(), "the companion is 0.6.0, newer than the latest stable release 0.5.0 — upgrade only moves forward; to go back one release, run: uffici downgrade") {
+			t.Fatalf("no line naming why:\n%s", r.out)
+		}
+		if r.binary(t) != "old binary" {
+			t.Fatalf("the binary moved: %q", r.binary(t))
+		}
+	})
+	t.Run("a named older version is refused", func(t *testing.T) {
+		r := newUpgradeRig(t, "0.6.0", "0.6.0")
+		r.publishBoth(t, "0.5.0", true)
+		r.opts.Version = "0.5.0"
+		if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig || len(r.execs) != 0 {
+			t.Fatalf("exit %d, %d execs:\n%s", code, len(r.execs), r.out)
+		}
+		if !strings.Contains(r.out.String(), "uffici upgrade: 0.5.0 is not newer than the installed 0.6.0 — upgrade only moves forward; to go back one release, run: uffici downgrade") {
+			t.Fatalf("no refusal by name:\n%s", r.out)
+		}
+		if r.binary(t) != "old binary" {
+			t.Fatalf("the binary moved: %q", r.binary(t))
+		}
+	})
+	t.Run("the handover installs exactly what the previous binary chose, and asks no gateway", func(t *testing.T) {
+		if move, _, err := decide("the plugin", "0.6.0", "0.5.0", pinHandover); !move || err != nil {
+			t.Fatalf("move %v err %v", move, err)
+		}
+		r := newUpgradeRig(t, "0.5.0", "0.4.0")
+		r.publishBoth(t, "0.5.0", true)
+		asked := 0
+		r.opts.Gateway = gatewayNaming("main", "0.9.0", &asked)
+		r.opts.Version, r.opts.FromVersion = "0.5.0", "0.4.0"
+		if code := Upgrade(context.Background(), r.opts, r.out); code != ExitOK || asked != 0 || gatewayLines(r.out.String()) != 0 {
+			t.Fatalf("exit %d, the gateway asked %d times:\n%s", code, asked, r.out)
+		}
+	})
 }
 
-// Two builds of one train differ by name, though they rank alike.
-func TestUpgradeMovesBetweenTwoDevBuildsOfOneRelease(t *testing.T) {
+// Two builds of one train differ by build number: a named newer build moves,
+// a named older one is refused (#3527).
+func TestUpgradeMovesForwardBetweenTwoDevBuilds(t *testing.T) {
 	r := newUpgradeRig(t, "0.6.0-dev.3", "0.6.0-dev.3")
 	r.publishBoth(t, "0.5.0", true)
-	r.opts.Check = true
-	r.opts.Gateway = gatewayNaming("develop", "0.6.0-dev.4", nil)
+	r.opts.Check, r.opts.Version = true, "0.6.0-dev.4"
 	if code := Upgrade(context.Background(), r.opts, r.out); code != ExitUpgradeAvailable || !strings.Contains(r.out.String(), "0.6.0-dev.3 → 0.6.0-dev.4 available") {
 		t.Fatalf("exit %d:\n%s", code, r.out)
+	}
+	back := newUpgradeRig(t, "0.6.0-dev.3", "0.6.0-dev.3")
+	back.publishBoth(t, "0.5.0", true)
+	back.opts.Check, back.opts.Version = true, "0.6.0-dev.2"
+	if code := Upgrade(context.Background(), back.opts, back.out); code != ExitConfig || !strings.Contains(back.out.String(), "0.6.0-dev.2 is not newer than the installed 0.6.0-dev.3") {
+		t.Fatalf("exit %d:\n%s", code, back.out)
 	}
 }
 
@@ -381,15 +407,17 @@ func TestRunPicksThePluginVersion(t *testing.T) {
 		wantLine                              string
 	}{
 		{name: "the plugin pin beats all", pluginVersion: "0.3.0", version: "0.4.0", gateway: "0.5.0", wantPath: "/releases/download/v0.3.0/"},
-		{name: "the train's version beats the gateway", version: "0.4.0", gateway: "0.5.0", wantPath: "/releases/download/v0.4.0/"},
-		{name: "the gateway beats the latest", gateway: "0.5.0", wantPath: "/releases/download/v0.5.0/", wantAsked: 1, wantLine: "version: 0.5.0, named by the agents gateway"},
-		{name: "no version named is the latest", wantPath: "/releases/latest/download/", wantAsked: 1, wantLine: "version: the latest release"},
+		{name: "the train's version is installed", version: "0.4.0", gateway: "0.5.0", wantPath: "/releases/download/v0.4.0/"},
+		// 🔴 #3527: the gateway's version is told, never installed.
+		{name: "the gateway's version is only told", gateway: "0.5.0-dev.3", wantPath: "/releases/latest/download/", wantAsked: 1,
+			wantLine: "the agents gateway https://agents.example runs 0.5.0-dev.3 (channel develop); with no version named, upgrade takes the latest stable release"},
+		{name: "no version named is the latest stable", wantPath: "/releases/latest/download/", wantAsked: 1, wantLine: "the agents gateway https://agents.example (channel develop) names no version"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The release at each tag carries that tag in its manifest, as the
 			// plugin's release workflow stamps it — and setup holds it to that (#3118).
 			manifest := goodManifest()
-			manifest["version"] = NonEmpty(tc.pluginVersion, NonEmpty(tc.version, NonEmpty(tc.gateway, latestTag)))
+			manifest["version"] = NonEmpty(tc.pluginVersion, NonEmpty(tc.version, latestTag))
 			r := newRig(t, manifest, false)
 			r.opts.NoService, r.opts.NoPair = true, true
 			r.opts.PluginVersion, r.opts.Version = tc.pluginVersion, tc.version

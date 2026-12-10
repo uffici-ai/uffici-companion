@@ -166,6 +166,7 @@ type pluginUpgradeRig struct {
 	rs       *releases
 	up       UpgradeOptions
 	onRun    func()
+	goBack   func(string) (bool, bool)
 	services int
 	before   []byte
 }
@@ -559,15 +560,22 @@ func TestPluginUpgradeNoticeChanged(t *testing.T) {
 }
 
 func TestPluginUpgradeNeverMovesTheCompanionBelowPluginProcesses(t *testing.T) {
-	for name, set := range map[string]func(u *pluginUpgradeRig){
-		"by flag":    func(u *pluginUpgradeRig) { u.up.Version = "0.24.0" },
-		"by gateway": func(u *pluginUpgradeRig) { u.up.Gateway = gatewayNaming("main", "0.24.0", nil) },
+	// Upgrade only moves forward (#3527), so a name below the installed
+	// companion is refused before the plugin-process check could matter, and a
+	// gateway naming one moves nothing; the downgrade holds the same floor.
+	for name, tc := range map[string]struct {
+		set  func(u *pluginUpgradeRig)
+		code int
+		line string
+	}{
+		"by flag":    {func(u *pluginUpgradeRig) { u.up.Version = "0.24.0" }, ExitConfig, "upgrade only moves forward"},
+		"by gateway": {func(u *pluginUpgradeRig) { u.up.Gateway = gatewayNaming("main", "0.24.0", nil) }, ExitOK, "nothing to do"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := newPluginUpgradeRig(t)
 			u.publish(u.rs, "1.0.0", nil)
-			set(u)
-			if code := u.upgrade(); code != ExitConfig || !strings.Contains(u.out.String(), "needs "+PluginProcessSince+" or newer") {
+			tc.set(u)
+			if code := u.upgrade(); code != tc.code || !strings.Contains(u.out.String(), tc.line) {
 				t.Fatalf("exit %d:\n%s", code, u.out)
 			}
 			u.assertRecordUnchanged()

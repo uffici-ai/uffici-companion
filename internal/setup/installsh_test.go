@@ -473,38 +473,62 @@ func trainServer(t *testing.T, tag string, archive []byte, release string, lates
 	return server
 }
 
-func TestInstallScriptInstallsTheVersionTheGatewayNames(t *testing.T) {
+// 🔴 #3527: no version named installs the latest STABLE release; what the
+// agents gateway runs is told in one line, never installed.
+func TestInstallScriptTellsWhatTheGatewayRunsAndInstallsTheLatestStable(t *testing.T) {
 	var sawAuth bool
-	server := trainServer(t, "0.10.0-dev.4", fakeBinaryArchive(t), `{"channel": "develop", "version": "0.10.0-dev.4"}`, false, &sawAuth)
+	server := trainServer(t, "latest", fakeBinaryArchive(t), `{"channel": "develop", "version": "0.10.0-dev.4"}`, true, &sawAuth)
 	out, err := runInstaller(t, server, t.TempDir(), "--harness", "hermes", "--yes", "--no-pair", "--gateway-url", server.URL)
 	if err != nil {
 		t.Fatalf("installer failed: %v\n%s", err, out)
 	}
 	for _, want := range []string{
 		"agents gateway: " + server.URL + " (from --gateway-url)",
-		"version: 0.10.0-dev.4, named by the agents gateway " + server.URL + " (channel develop)",
+		"version: the latest stable release",
+		"the agents gateway " + server.URL + " runs 0.10.0-dev.4 (channel develop); to install that build instead, name it: UFFICI_VERSION=0.10.0-dev.4",
+		"fetching the latest uffici",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("no %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, " --version ") || strings.Contains(out, "fetching uffici 0.10.0-dev.4") {
+		t.Fatalf("the gateway's version was installed:\n%s", out)
+	}
+	if sawAuth {
+		t.Fatal("the gateway was sent an Authorization header")
+	}
+}
+
+// A build named by UFFICI_VERSION is installed exactly, and setup is handed it
+// — unless its setup predates the flag; the gateway is not asked.
+func TestInstallScriptInstallsTheVersionNamed(t *testing.T) {
+	var sawAuth bool
+	server := trainServer(t, "0.10.0-dev.4", fakeBinaryArchive(t), `{"channel": "main", "version": "0.9.0"}`, false, &sawAuth)
+	out, err := runInstallerEnv(t, nil, server, t.TempDir(), []string{"UFFICI_VERSION=0.10.0-dev.4"}, "--harness", "hermes", "--yes", "--no-pair", "--gateway-url", server.URL)
+	if err != nil {
+		t.Fatalf("installer failed: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"version: 0.10.0-dev.4, named with UFFICI_VERSION",
 		"fetching uffici 0.10.0-dev.4",
-		// Both processes agree: setup is handed the version the script installed.
 		"fake-uffici setup --harness hermes --yes --no-pair --gateway-url " + server.URL + " --version 0.10.0-dev.4",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("no %q:\n%s", want, out)
 		}
 	}
-	if sawAuth {
-		t.Fatal("the gateway was sent an Authorization header")
+	if strings.Contains(out, "runs 0.9.0") {
+		t.Fatalf("the gateway was asked with a version named:\n%s", out)
 	}
-
-	// A gateway rolled back to a release whose setup lacks --version: the
-	// binary is installed, and setup is not handed a flag it would refuse.
 	old := trainServer(t, "0.8.0", fakeBinaryArchiveWith(t, false), `{"channel":"main","version":"0.8.0"}`, false, &sawAuth)
-	out, err = runInstaller(t, old, t.TempDir(), "--yes", "--no-pair", "--gateway-url", old.URL)
+	out, err = runInstallerEnv(t, nil, old, t.TempDir(), []string{"UFFICI_VERSION=0.8.0"}, "--yes", "--no-pair", "--gateway-url", old.URL)
 	if err != nil || strings.Contains(out, "--version 0.8.0") || !strings.Contains(out, "does not take setup --version") {
 		t.Fatalf("an older release was handed --version: %v\n%s", err, out)
 	}
 }
 
-func TestInstallScriptFallsBackToTheLatestWithOneLine(t *testing.T) {
+func TestInstallScriptSaysWhatTheGatewayAnsweredInOneLine(t *testing.T) {
 	var sawAuth bool
 	for _, tc := range []struct{ name, answer, line string }{
 		{name: "no version named", answer: `{"channel":"develop","version":null}`, line: "names no version"},
@@ -517,8 +541,8 @@ func TestInstallScriptFallsBackToTheLatestWithOneLine(t *testing.T) {
 			if err != nil || !strings.Contains(out, "fetching the latest uffici") {
 				t.Fatalf("the latest was not fetched: %v\n%s", err, out)
 			}
-			if !strings.Contains(out, "version: the latest release — the agents gateway "+server.URL) || !strings.Contains(out, tc.line) {
-				t.Fatalf("no fallback line naming %q:\n%s", tc.line, out)
+			if !strings.Contains(out, "the agents gateway "+server.URL) || !strings.Contains(out, tc.line) {
+				t.Fatalf("no line naming %q:\n%s", tc.line, out)
 			}
 			if strings.Count(out, "uffici-install: version: ") != 1 || strings.Contains(out, " --version ") {
 				t.Fatalf("want ONE version line and no --version handed over:\n%s", out)
@@ -530,8 +554,37 @@ func TestInstallScriptFallsBackToTheLatestWithOneLine(t *testing.T) {
 	closed.Close()
 	server := trainServer(t, "latest", fakeBinaryArchive(t), "", true, &sawAuth)
 	out, err := runInstaller(t, server, t.TempDir(), "--yes", "--no-pair", "--gateway-url", closed.URL)
-	if err != nil || !strings.Contains(out, "version: the latest release — the agents gateway "+closed.URL+" could not be reached") {
-		t.Fatalf("an unreachable gateway did not fall back with its line: %v\n%s", err, out)
+	if err != nil || !strings.Contains(out, "the agents gateway "+closed.URL+" could not be reached") {
+		t.Fatalf("an unreachable gateway was not said: %v\n%s", err, out)
+	}
+}
+
+// 🔴 #3527: with no stable release, no version named installs nothing, says
+// so by name, and never falls back to a prerelease.
+func TestInstallScriptRefusesWhenNoStableReleaseExists(t *testing.T) {
+	var sawAuth bool
+	// releases/latest redirects to the list, as GitHub does with only prereleases.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/uffici-ai/uffici-companion/releases/latest" {
+			w.Header().Set("Location", "https://github.com/uffici-ai/uffici-companion/releases")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		if r.URL.Path == "/v1/release" {
+			_, _ = w.Write([]byte(`{"channel":"develop","version":"0.10.0-dev.4"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	_ = sawAuth
+	prefix := t.TempDir()
+	out, err := runInstaller(t, server, prefix, "--yes", "--no-pair", "--gateway-url", server.URL)
+	if err == nil || !strings.Contains(out, "no stable release of uffici-companion exists yet — name the build to install with --version <v> (uffici upgrade, uffici setup or the installer), or UFFICI_VERSION=<v> in front of the installer") {
+		t.Fatalf("want the no-stable refusal: %v\n%s", err, out)
+	}
+	if _, statErr := os.Stat(filepath.Join(prefix, "bin", "uffici")); statErr == nil {
+		t.Fatal("a binary was installed")
 	}
 }
 
@@ -539,7 +592,7 @@ func TestInstallScriptFallsBackToTheLatestWithOneLine(t *testing.T) {
 func TestInstallScriptNamesAVersionWithoutAssetsYet(t *testing.T) {
 	var sawAuth bool
 	server := trainServer(t, "", fakeBinaryArchive(t), `{"channel":"develop","version":"0.10.0-dev.5"}`, false, &sawAuth)
-	out, err := runInstaller(t, server, t.TempDir(), "--yes", "--no-pair", "--gateway-url", server.URL)
+	out, err := runInstallerEnv(t, nil, server, t.TempDir(), []string{"UFFICI_VERSION=0.10.0-dev.5"}, "--yes", "--no-pair", "--gateway-url", server.URL)
 	if err == nil || !strings.Contains(out, "release v0.10.0-dev.5 has no assets yet") || !strings.Contains(out, "try again in a few minutes") {
 		t.Fatalf("want the no-assets-yet refusal: %v\n%s", err, out)
 	}
@@ -693,7 +746,7 @@ func TestInstallScriptVerifiesTheChecksumListsSignatureFirst(t *testing.T) {
 		want               string
 	}{
 		// A version named: the workflow at exactly that tag.
-		{name: "pinned", tag: "0.10.0-dev.4", release: `{"channel":"develop","version":"0.10.0-dev.4"}`,
+		{name: "pinned", tag: "0.10.0-dev.4", release: `{"channel":"develop","version":"0.10.0-dev.4"}`, extra: []string{"UFFICI_VERSION=0.10.0-dev.4"},
 			want: "verify-blob --bundle {work}/checksums.txt.sigstore.json --certificate-identity " + ReleaseIdentity(CompanionRepo, "0.10.0-dev.4") + " --certificate-oidc-issuer https://token.actions.githubusercontent.com {work}/checksums.txt"},
 		// 🔴 The latest path: the tag the listing names, resolved FIRST, and the
 		// workflow at exactly that tag — the identity Go builds (ReleaseIdentity),
@@ -701,13 +754,13 @@ func TestInstallScriptVerifiesTheChecksumListsSignatureFirst(t *testing.T) {
 		{name: "latest", tag: "latest", latest: true, release: `{"channel":"develop","version":null}`,
 			want: "--certificate-identity " + ReleaseIdentity(CompanionRepo, installLatest) + " --certificate-oidc-issuer https://token.actions.githubusercontent.com"},
 		// 🔴 A redirected repository moves the download, never the signer.
-		{name: "redirected", tag: "0.10.0", release: `{"channel":"main","version":"0.10.0"}`, extra: []string{"UFFICI_COMPANION_REPO=someone/fork"},
+		{name: "redirected", tag: "0.10.0", release: `{"channel":"main","version":"0.10.0"}`, extra: []string{"UFFICI_COMPANION_REPO=someone/fork", "UFFICI_VERSION=0.10.0"},
 			want: "--certificate-identity " + ReleaseIdentity(CompanionRepo, "0.10.0") + " --certificate-oidc-issuer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			archive := fakeBinaryArchive(t)
 			server := trainServer(t, tc.tag, archive, tc.release, tc.latest, &sawAuth)
-			if len(tc.extra) > 0 {
+			if tc.name == "redirected" {
 				server = forkServer(t, server)
 			}
 			log := filepath.Join(t.TempDir(), "cosign")
@@ -951,7 +1004,9 @@ func TestInstallScriptRefusesALatestWithoutAReleaseTag(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		out, err := runInstaller(t, server, t.TempDir(), "--dry-run")
-		if err == nil || !strings.Contains(out, "names no release tag") || fetched.Load() {
+		// 🔴 #3527: a latest that is no stable tag (a prerelease, a branch, the
+		// list of releases) is no stable release — never a guess.
+		if err == nil || !strings.Contains(out, "no stable release of uffici-companion exists yet") || fetched.Load() {
 			t.Fatalf("%s: the latest was fetched without a release tag to verify against: %v\n%s", listing, err, out)
 		}
 	}

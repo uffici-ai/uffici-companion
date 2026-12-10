@@ -108,6 +108,13 @@ func (r Release) LatestVersion(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("%s is not https — a token or a download over plain http is refused (loopback excepted, for tests)", r.api())
 	}
 	raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/latest", r.api(), r.Owner, r.Repo), "application/vnd.github+json", "the latest release's listing")
+	// GitHub's `releases/latest` is the newest STABLE release, and answers 404
+	// while there is none (#3527): nothing to install, never a prerelease.
+	if errors.Is(err, errNoSuchAsset) {
+		// A private repository answers a missing or wrong token with the same
+		// 404 (#3537 review): with a token configured, say it may be that.
+		return "", noStableError{repo: r.Repo, withToken: r.Token != ""}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -266,7 +273,7 @@ func (r Release) get(ctx context.Context, url, accept, what string) ([]byte, err
 			// upgrading in that window gets here. Say which version it waited for.
 			return nil, notFound(fmt.Sprintf("%s: %s answered 404 — %s", r.Describe(), what, noAssetsYet(r.version())))
 		}
-		return nil, notFound(fmt.Sprintf("%s: %s answered 404 — is there such a release yet? A release's files appear a few minutes after it is tagged", r.Describe(), what))
+		return nil, notFound(fmt.Sprintf("%s: %s answered 404 — there is no stable release yet, or its files are not published yet (they appear a few minutes after it is tagged); to install a prerelease, name it with --version <v>", r.Describe(), what))
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("fetching from %s answered %d", r.Describe(), resp.StatusCode)

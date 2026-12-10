@@ -147,18 +147,25 @@ func RollBackPlugin(home string, env func(string) string, goos string) (Record, 
 	previous.PreviousPluginPath, previous.PreviousPluginVersion = "", ""
 	previous.RolledBackPluginVersion = record.PluginVersion
 	previous.PendingUpgrade = false
-	previous.RunStep = &PluginStep{Command: renderAll(m.Run.Command, vars), Env: renderEnvMap(m.Run.Env, vars)}
-	previous.SignInStep, previous.DoctorStep = renderStep(m.SignIn, vars), renderStep(m.Doctor, vars)
-	previous.SignInCommandHint = nil
-	if len(m.SignInCommandHint) > 0 {
-		previous.SignInCommandHint = renderAll(m.SignInCommandHint, vars)
-	}
-	previous.RefuseHomeUnder = m.RefuseHomeUnder.For(goos)
-	previous.PluginFacts = &PluginFacts{ConfinesCommands: m.ConfinesCommands, DenyRoots: append([]string{}, m.DenyRoots...)}
+	previous = renderedFor(previous, m, vars, goos)
 	if err := WriteRecord(home, previous); err != nil {
 		return record, err
 	}
 	return previous, nil
+}
+
+// renderedFor is record with every step and fact its plugin's manifest m gives
+// it, rendered for vars — what a rollback and a downgrade both write.
+func renderedFor(record Record, m Manifest, vars map[string]string, goos string) Record {
+	record.RunStep = &PluginStep{Command: renderAll(m.Run.Command, vars), Env: renderEnvMap(m.Run.Env, vars)}
+	record.SignInStep, record.DoctorStep = renderStep(m.SignIn, vars), renderStep(m.Doctor, vars)
+	record.SignInCommandHint = nil
+	if len(m.SignInCommandHint) > 0 {
+		record.SignInCommandHint = renderAll(m.SignInCommandHint, vars)
+	}
+	record.RefuseHomeUnder = m.RefuseHomeUnder.For(goos)
+	record.PluginFacts = &PluginFacts{ConfinesCommands: m.ConfinesCommands, DenyRoots: append([]string{}, m.DenyRoots...)}
+	return record
 }
 
 // PluginDoctorOptions is what the doctor's plugin section reads.

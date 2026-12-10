@@ -23,18 +23,32 @@ type releases struct {
 	token  string
 	latest map[string]string            // repo → version
 	assets map[string]map[string][]byte // repo → asset → body
-	t      *testing.T
+	// every published version's assets, for a tag read and the listing (#3527)
+	byVersion map[string]map[string]map[string][]byte // repo → version → asset → body
+	t         *testing.T
 }
 
 func newReleases(t *testing.T, token string) *releases {
 	t.Helper()
-	rs := &releases{t: t, token: token, latest: map[string]string{}, assets: map[string]map[string][]byte{}}
+	rs := &releases{t: t, token: token, latest: map[string]string{}, assets: map[string]map[string][]byte{}, byVersion: map[string]map[string]map[string][]byte{}}
 	rs.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token && token != "" {
 			http.Error(w, "auth", http.StatusNotFound)
 			return
 		}
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		// repos/uffici-ai/<repo>/releases: the listing, every version published
+		// (one page; the listing's paging is versions_test.go's).
+		if len(parts) == 4 && parts[0] == "repos" && parts[3] == "releases" {
+			list := []listedRelease{}
+			if r.URL.Query().Get("page") == "1" {
+				for version := range rs.byVersion[parts[2]] {
+					list = append(list, listedRelease{TagName: "v" + version, Prerelease: strings.Contains(version, "-")})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(list)
+			return
+		}
 		// repos/uffici-ai/<repo>/releases/{latest | tags/v<x> | assets/<name>}
 		if len(parts) < 5 || parts[0] != "repos" {
 			http.NotFound(w, r)
@@ -42,6 +56,19 @@ func newReleases(t *testing.T, token string) *releases {
 		}
 		repo, rest := parts[2], parts[4:]
 		switch {
+		case rest[0] == "assets" && len(rest) == 2 && r.URL.Query().Get("v") != "":
+			if body, ok := rs.byVersion[repo][r.URL.Query().Get("v")][rest[1]]; ok {
+				_, _ = w.Write(body)
+				return
+			}
+			http.NotFound(w, r)
+		case rest[0] == "tags" && len(rest) == 2 && rs.byVersion[repo][strings.TrimPrefix(rest[1], "v")] != nil:
+			version := strings.TrimPrefix(rest[1], "v")
+			var list []map[string]string
+			for name := range rs.byVersion[repo][version] {
+				list = append(list, map[string]string{"name": name, "url": rs.URL + "/repos/uffici-ai/" + repo + "/releases/assets/" + name + "?v=" + version})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v" + version, "assets": list})
 		case rest[0] == "assets" && len(rest) == 2:
 			if body, ok := rs.assets[repo][rest[1]]; ok {
 				_, _ = w.Write(body)
@@ -80,6 +107,10 @@ func (rs *releases) publish(repo, version string, assets map[string][]byte) {
 	// Signed as the repository's release workflow signs it, at this tag (#3118).
 	all[ChecksumsFile+BundleSuffix] = signBundle(rs.t, ReleaseIdentity(repo, version), all[ChecksumsFile])
 	rs.latest[repo], rs.assets[repo] = version, all
+	if rs.byVersion[repo] == nil {
+		rs.byVersion[repo] = map[string]map[string][]byte{}
+	}
+	rs.byVersion[repo][version] = all
 }
 
 func (rs *releases) release(repo, version string) Release {
@@ -381,25 +412,34 @@ func TestUpgradeWithoutARestartCommandPrintsTheManifestsSentence(t *testing.T) {
 	}
 }
 
-func TestUpgradeRefusesADowngradeUnlessPinned(t *testing.T) {
-	for name, current := range map[string]string{"a newer release": "0.6.0", "a development build": "0.0.0-dev"} {
-		t.Run(name, func(t *testing.T) {
-			r := newUpgradeRig(t, current, "0.5.0")
-			r.publishBoth(t, "0.5.0", true)
-			if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig {
-				t.Fatalf("exit %d:\n%s", code, r.out)
-			}
-			if r.binary(t) != "old binary" || len(r.execs) != 0 {
-				t.Fatal("a refused downgrade replaced the binary")
-			}
-			r.opts.Version = "0.5.0"
-			r.out.Reset()
-			Upgrade(context.Background(), r.opts, r.out)
-			if r.binary(t) != "new binary 0.5.0" {
-				t.Fatalf("a pinned version was not installed:\n%s", r.out)
-			}
-		})
-	}
+// #3527: a release newer than the latest stable one stays, named or not; a
+// development build is replaced only by naming the release to install.
+func TestUpgradeNeverMovesDownAndReplacesADevBuildByName(t *testing.T) {
+	t.Run("a newer release", func(t *testing.T) {
+		r := newUpgradeRig(t, "0.6.0", "0.5.0")
+		r.publishBoth(t, "0.5.0", true)
+		if code := Upgrade(context.Background(), r.opts, r.out); code != ExitOK || r.binary(t) != "old binary" || len(r.execs) != 0 {
+			t.Fatalf("exit %d, binary %q:\n%s", code, r.binary(t), r.out)
+		}
+		r.opts.Version = "0.5.0"
+		r.out.Reset()
+		if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig || r.binary(t) != "old binary" {
+			t.Fatalf("a named older version moved it (exit %d):\n%s", code, r.out)
+		}
+	})
+	t.Run("a development build", func(t *testing.T) {
+		r := newUpgradeRig(t, "0.0.0-dev", "0.5.0")
+		r.publishBoth(t, "0.5.0", true)
+		if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig || r.binary(t) != "old binary" {
+			t.Fatalf("exit %d:\n%s", code, r.out)
+		}
+		r.opts.Version = "0.5.0"
+		r.out.Reset()
+		Upgrade(context.Background(), r.opts, r.out)
+		if r.binary(t) != "new binary 0.5.0" {
+			t.Fatalf("a named release did not replace the development build:\n%s", r.out)
+		}
+	})
 }
 
 func TestUpgradeDryRunPerformsNothing(t *testing.T) {
@@ -510,11 +550,13 @@ func TestUpgradeRefusalsAlongTheWay(t *testing.T) {
 		t.Fatal("an archive without uffici was read")
 	}
 	r := newUpgradeRig(t, "0.4.0", "0.4.0")
-	if _, err := targetVersion(context.Background(), r.opts, CompanionRepo, "latest-please", ""); err == nil {
+	if _, err := targetVersion(context.Background(), r.opts, CompanionRepo, "latest-please"); err == nil {
 		t.Fatal("a malformed pin was accepted")
 	}
-	// No release published: the latest cannot be read, and the run says so.
-	if code := Upgrade(context.Background(), r.opts, r.out); code != ExitFailed {
+	// No stable release published (#3527): nothing to install, said by name, and
+	// never a fallback to a prerelease.
+	if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig ||
+		!strings.Contains(r.out.String(), "no stable release of uffici-companion exists yet, or UFFICI_GITHUB_TOKEN cannot read it — check the token, or name the build to install with --version <v> (uffici upgrade, uffici setup or the installer), or UFFICI_VERSION=<v> in front of the installer") {
 		t.Fatalf("exit %d with no release:\n%s", code, r.out)
 	}
 	r.rs.latest[CompanionRepo] = "not-a-tag"
@@ -847,7 +889,8 @@ func TestParseRestartChoice(t *testing.T) {
 // flags; handing them over would make its flag parser refuse the run after the
 // swap, and every re-run with them (#2278 review).
 func TestUpgradeNeverHandsTheRestartFlagsToABinaryThatLacksThem(t *testing.T) {
-	r := newUpgradeRig(t, "0.6.0", "0.6.0")
+	// A forward move to a release older than the flags (0.6.0).
+	r := newUpgradeRig(t, "0.4.0", "0.4.0")
 	r.publishBoth(t, "0.5.0", true)
 	r.opts.Version, r.opts.PluginVersion, r.opts.RestartHarness = "0.5.0", "0.5.0", RestartYes
 	code := Upgrade(context.Background(), r.opts, r.out)

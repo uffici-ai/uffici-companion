@@ -35,7 +35,9 @@ type UpgradeOptions struct {
 	// DryRun announces every step and performs none.
 	DryRun bool
 	// Version pins the companion release; PluginVersion the plugin's. Empty is
-	// the version the agents gateway names, else the latest (#2382).
+	// the latest STABLE release (#3527): a prerelease only by name, and a name
+	// only forward — except on the handover (FromVersion), which installs exactly
+	// what the previous binary chose.
 	Version, PluginVersion string
 	// GatewayURL is the --gateway-url flag; empty resolves it from the
 	// environment, the setup record, then DefaultGatewayURL (ResolveGateway).
@@ -59,6 +61,9 @@ type UpgradeOptions struct {
 	// Exec replaces this process with the new binary; it returns only on failure.
 	Exec   func(binary string, args []string) error
 	Doctor func(ctx context.Context) int
+	// ExpectRunning tells the doctor which version the restarted service must
+	// report, when that is not this binary's (a downgrade's); nil leaves it.
+	ExpectRunning func(version string)
 	// RunningVersion is the version the companion serving this home reports,
 	// and whether one answered. Nil answers nothing.
 	RunningVersion func(ctx context.Context) (string, bool)
@@ -105,32 +110,38 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 		return fail("%v", err)
 	}
 
-	// ── Which gateway, and which version it names (#2382) ───────────────────
+	// ── Which gateway, and what it runs (information only, #3527) ───────────
 	gateway, from := ResolveGateway(opts.GatewayURL, opts.Env, record.GatewayURL)
 	gatewayChanged := gateway != record.GatewayURL
 	say("agents gateway: %s (%s)", gateway, from)
-	// The gateway's version is a pin: it moves the machine up OR down, so a
-	// rolled-back environment rolls its machines back. Only the latest-release
-	// path refuses a downgrade. Asked once, and only when something is unpinned.
-	var choice releaseChoice
-	if opts.Version == "" || (record.Harness != "" && NonEmpty(opts.PluginVersion, opts.Version) == "") {
+	// The gateway's version no longer chooses: no version named is the latest
+	// stable release, whatever the gateway runs, so one executable behaves the
+	// same against every cell. Asked once, for this line; a handover asks nothing.
+	if opts.FromVersion == "" {
 		ask := opts.Gateway
 		if ask == nil {
 			ask = opts.Release(CompanionRepo, "").GatewayVersion
 		}
-		choice = askGateway(ctx, ask, gateway)
-		say("%s", choice.Line())
+		say("%s", askGateway(ctx, ask, gateway).Line())
 	}
 
 	// ── What is installed, and what is released ─────────────────────────────
-	companionTarget, err := targetVersion(ctx, opts, CompanionRepo, opts.Version, choice.version())
+	companionPin := pinOf(opts.Version, opts.FromVersion)
+	companionTarget, err := targetVersion(ctx, opts, CompanionRepo, opts.Version)
+	if errors.Is(err, ErrNoStableRelease) {
+		say("uffici upgrade: %v", err)
+		return ExitConfig
+	}
 	if err != nil {
 		return fail("%v", err)
 	}
-	companionMove, err := decide("the companion", opts.Current, companionTarget, NonEmpty(opts.Version, choice.version()) != "")
+	companionMove, note, err := decide("the companion", opts.Current, companionTarget, companionPin)
 	if err != nil {
 		say("uffici upgrade: %v", err)
 		return ExitConfig
+	}
+	if note != "" {
+		say("%s", note)
 	}
 
 	var plugin pluginState
@@ -149,14 +160,22 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 		// One train: a pinned companion pins the plugin too, unless the plugin
 		// was pinned on its own — the same rule setup follows.
 		pluginPin := NonEmpty(opts.PluginVersion, opts.Version)
-		plugin.target, err = targetVersion(ctx, opts, plugin.repo, pluginPin, choice.version())
+		plugin.target, err = targetVersion(ctx, opts, plugin.repo, pluginPin)
+		if errors.Is(err, ErrNoStableRelease) {
+			say("uffici upgrade: %v", err)
+			return ExitConfig
+		}
 		if err != nil {
 			return fail("%v", err)
 		}
-		plugin.move, err = decide("the plugin", plugin.installed, plugin.target, NonEmpty(pluginPin, choice.version()) != "")
+		var note string
+		plugin.move, note, err = decide("the plugin", plugin.installed, plugin.target, pinOf(pluginPin, opts.FromVersion))
 		if err != nil {
 			say("uffici upgrade: %v", err)
 			return ExitConfig
+		}
+		if note != "" {
+			say("%s", note)
 		}
 		// A version this machine rolled back is not tried again until the target
 		// changes (#3254 requirement 19), whoever named it.
@@ -338,46 +357,73 @@ type pluginState struct {
 	move                    bool
 }
 
-// targetVersion is the pinned version, else the one the agents gateway names,
-// else the repository's latest (#2382).
-func targetVersion(ctx context.Context, opts UpgradeOptions, repo, pinned, gatewayVersion string) (string, error) {
+// pin is how a target was chosen, which decides how it may move (#3527).
+type pin int
+
+const (
+	// pinLatest is no version named: the latest stable release, forward only.
+	pinLatest pin = iota
+	// pinNamed is a version a person named: forward only.
+	pinNamed
+	// pinHandover is the version the previous binary chose and handed over:
+	// installed exactly, so a downgrade's or a finished upgrade's handover is
+	// never second-guessed by the binary it lands on.
+	pinHandover
+)
+
+func pinOf(named, fromVersion string) pin {
+	switch {
+	case named == "":
+		return pinLatest
+	case fromVersion != "":
+		return pinHandover
+	}
+	return pinNamed
+}
+
+// targetVersion is the named version, else the repository's latest STABLE
+// release (#3527) — never what an agents gateway names, never a prerelease.
+func targetVersion(ctx context.Context, opts UpgradeOptions, repo, pinned string) (string, error) {
 	if pinned != "" {
 		if _, ok := parseVersion(pinned); !ok {
 			return "", fmt.Errorf("%q is not a release version (like 1.2.3)", pinned)
 		}
 		return strings.TrimPrefix(pinned, "v"), nil
 	}
-	if gatewayVersion != "" {
-		return gatewayVersion, nil
-	}
 	return opts.Release(repo, "").LatestVersion(ctx)
 }
 
-// decide reports whether what moves from installed to target. A pinned target
-// — a flag, or the version the agents gateway names — is installed exactly, up
-// or down (#2382); only the latest release refuses a downgrade.
-func decide(what, installed, target string, pinned bool) (bool, error) {
+// decide reports whether what moves from installed to target, and a line to
+// say when it stays for a reason worth naming. Upgrade only moves FORWARD
+// (#3527): a named version older than the installed one is refused, the way
+// back being `uffici downgrade`; a latest stable release older than what is
+// installed (a dev train ahead of it) leaves it where it is.
+func decide(what, installed, target string, how pin) (bool, string, error) {
+	installed = strings.TrimPrefix(installed, "v")
 	if installed == "" {
-		return true, nil
+		return true, "", nil
 	}
-	if pinned {
-		// By name, not by order: two prereleases of one release (`-dev.3`,
-		// `-dev.4`) are different builds that parseVersion ranks alike.
-		return strings.TrimPrefix(installed, "v") != target, nil
+	if how == pinHandover {
+		// By name, not by order: the previous binary already decided.
+		return installed != target, "", nil
 	}
-	have, ok := parseVersion(installed)
+	order, ok := CompareReleaseVersions(installed, target)
 	if !ok {
-		return false, fmt.Errorf("%s is %s, a development build rather than a release; pass the version to install (like --version %s) to replace it anyway", what, installed, target)
+		if how == pinNamed {
+			// A development build is replaced by naming a release.
+			return true, "", nil
+		}
+		return false, "", fmt.Errorf("%s is %s, a development build rather than a release; pass the version to install (like --version %s) to replace it", what, installed, target)
 	}
-	want, _ := parseVersion(target)
-	switch compareVersions(have, want) {
-	case 0:
-		return false, nil
-	case 1:
-		return false, fmt.Errorf("%s is %s, newer than the latest release %s — upgrade never downgrades; pin the version to install one on purpose", what, installed, target)
-	default:
-		return true, nil
+	switch {
+	case order == 0:
+		return false, "", nil
+	case order < 0:
+		return true, "", nil
+	case how == pinNamed:
+		return false, "", fmt.Errorf("%s is not newer than the installed %s — upgrade only moves forward; to go back one release, run: uffici downgrade", target, installed)
 	}
+	return false, fmt.Sprintf("%s is %s, newer than the latest stable release %s — upgrade only moves forward; to go back one release, run: uffici downgrade", what, installed, target), nil
 }
 
 func describeMove(installed, target string, move bool) string {
@@ -426,30 +472,47 @@ func replaceBinary(ctx context.Context, opts UpgradeOptions, version string, do 
 	if opts.DryRun {
 		return do(fmt.Sprintf("fetch %s from %s, verify it and replace %s", asset, release.Describe(), opts.Binary), nil)
 	}
-	data, err := release.FetchVerified(ctx, asset)
+	binary, err := fetchCompanion(ctx, opts, version)
 	if err != nil {
 		return err
 	}
+	return do(fmt.Sprintf("replace %s with uffici %s", opts.Binary, version), func() error {
+		return swapBinary(opts.Binary, binary)
+	})
+}
+
+// fetchCompanion fetches the companion release's archive for this machine,
+// verifies it and answers the binary it carries — nothing on disk changes.
+func fetchCompanion(ctx context.Context, opts UpgradeOptions, version string) ([]byte, error) {
+	asset := companionAsset(opts.GOOS, opts.GOARCH)
+	data, err := opts.Release(CompanionRepo, version).FetchVerified(ctx, asset)
+	if err != nil {
+		return nil, err
+	}
 	binary, err := binaryFromArchive(data)
 	if err != nil {
-		return fmt.Errorf("unpacking %s: %w", asset, err)
+		return nil, fmt.Errorf("unpacking %s: %w", asset, err)
 	}
-	return do(fmt.Sprintf("replace %s with uffici %s", opts.Binary, version), func() error {
-		staged := opts.Binary + ".new"
-		if err := os.WriteFile(staged, binary, 0o755); err != nil {
-			return err
-		}
-		// WriteFile keeps a leftover file's mode; the binary must be executable.
-		if err := os.Chmod(staged, 0o755); err != nil {
-			_ = os.Remove(staged)
-			return err
-		}
-		if err := os.Rename(staged, opts.Binary); err != nil {
-			_ = os.Remove(staged)
-			return err
-		}
-		return nil
-	})
+	return binary, nil
+}
+
+// swapBinary writes binary beside path and renames it over path: atomic, so a
+// failure leaves the installed binary as it was.
+func swapBinary(path string, binary []byte) error {
+	staged := path + ".new"
+	if err := os.WriteFile(staged, binary, 0o755); err != nil {
+		return err
+	}
+	// WriteFile keeps a leftover file's mode; the binary must be executable.
+	if err := os.Chmod(staged, 0o755); err != nil {
+		_ = os.Remove(staged)
+		return err
+	}
+	if err := os.Rename(staged, path); err != nil {
+		_ = os.Remove(staged)
+		return err
+	}
+	return nil
 }
 
 // binaryFromArchive reads the one `uffici` file a companion release archive
@@ -546,6 +609,13 @@ func ParseRestartChoice(restart, noRestart bool) (RestartChoice, error) {
 // Not pairing's `confirm` (internal/app/pair.go), deliberately: that one mints a
 // key and defaults to no, and it cannot say that nobody answered.
 func AskRestart(in io.Reader, out io.Writer, question string) (yes, answered bool) {
+	return AskYesNo(in, out, question, true)
+}
+
+// AskYesNo asks question on in until it reads y, yes, n or no; an empty line
+// is defaultYes — a restart's question is [Y/n], a downgrade's [y/N] (#3537).
+// No answer at all (in ends first) is (false, false).
+func AskYesNo(in io.Reader, out io.Writer, question string, defaultYes bool) (yes, answered bool) {
 	reader := bufio.NewReader(in)
 	for {
 		_, _ = fmt.Fprint(out, question)
@@ -554,7 +624,9 @@ func AskRestart(in io.Reader, out io.Writer, question string) (yes, answered boo
 			return false, false
 		}
 		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "", "y", "yes":
+		case "":
+			return defaultYes, true
+		case "y", "yes":
 			return true, true
 		case "n", "no":
 			return false, true
