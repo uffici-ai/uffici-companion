@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/uffici-ai/uffici-companion/internal/approvalops"
 	"github.com/uffici-ai/uffici-companion/internal/build"
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/infra/fixture"
@@ -526,7 +527,10 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 			// A re-run of a recorded call (#2454): served beside the tool ops, so the
 			// hello advertises `rerun` with `tools`.
 			wirepkg.OpToolsRerun: toolCalls.Rerun,
-		}, (&memoryops.Handler{Host: host, Logger: logger.With("component", "memory")}).Handlers(), files.Handlers()),
+		}, (&memoryops.Handler{Host: host, Logger: logger.With("component", "memory")}).Handlers(), files.Handlers(),
+			// A person's approval for the harness's own command (#3416): all three
+			// ops, so the hello advertises `approvals`.
+			(&approvalops.Handler{Host: host, Logger: logger.With("component", "approvals")}).Handlers()),
 		OnHello: func() { supervisor.Load().Hello() },
 		// The instance's facts follow the instance to the platform (#3432).
 		OnInstanceFacts: func() { pushInstanceFacts(host, served.Load()) },

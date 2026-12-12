@@ -1,0 +1,7 @@
+{
+	"error": {
+		"class": "platform_unavailable",
+		"instruction": "The platform could not check the approval just now, so the command did not run. Tell the person and try again later.",
+		"retryable": true
+	}
+}

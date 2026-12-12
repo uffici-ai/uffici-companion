@@ -356,6 +356,32 @@ type AgentsHost interface {
 	// content. A request never rung is ErrUnknownRequest, before anything is sent.
 	Memory(ctx context.Context, op MemoryOp, requestID string, body json.RawMessage) (json.RawMessage, error)
 
+	// OpenApproval asks a person to approve the harness's own command, on a
+	// request this companion was rung for (#3416). kind is the approval kind
+	// (ApprovalKindHarnessCommand); action is the command's text. The answer is
+	// the platform's, one of three states: ApprovalOpened (a new approval, its id
+	// and the sentence the agent relays), ApprovalAlreadyOpen (one is still
+	// pending in this conversation — its id, whether it is the same action, the
+	// sentence) or ApprovalRefused (a class and the sentence). 🔴 The request it
+	// is bound to is ALWAYS the argument; a request never rung is
+	// ErrUnknownRequest, before anything is sent. Never sent twice once it may
+	// have reached the platform. 🔴 action is tenant content: never logged — a
+	// log line carries ids, the state and the action's length.
+	OpenApproval(ctx context.Context, requestID, kind, action string) (ApprovalOpen, error)
+
+	// ApprovalVerdicts reads (claim false) or claims (claim true) an approval
+	// the asking agent opened in this conversation, on ANY request of this agent
+	// this companion was rung for there (#3416). The read changes nothing and
+	// answers ApprovalUsable with the approved action, or a state alone
+	// (pending, consumed, expired, denied, not_found). The claim is the moment
+	// of use: it answers ApprovalGranted with the action EXACTLY ONCE — a repeat,
+	// from any request, is ApprovalConsumed — or ApprovalRefused with a class
+	// (terms_overdue, approvals_off) and the sentence, or a state alone. 🔴 A
+	// claim is never sent twice once it may have reached the platform; a request
+	// never rung is ErrUnknownRequest, before anything is sent. The action is
+	// tenant content and never logged.
+	ApprovalVerdicts(ctx context.Context, requestID, approvalID string, claim bool) (ApprovalVerdict, error)
+
 	// CloseRequest closes a request with its outcome, and an error class when
 	// the outcome is an error.
 	CloseRequest(ctx context.Context, requestID string, outcome Outcome, errorClass string) error
@@ -553,3 +579,46 @@ var MemoryOps = []MemoryOp{MemoryRecall, MemoryRemember, MemoryForget, MemoryUnf
 // ErrUnknownRequest is a tool call naming a request this companion was never
 // rung for: refused before anything is sent (#2349).
 var ErrUnknownRequest = errors.New("no ring was received for this request")
+
+// ApprovalKindHarnessCommand is the one approval kind (#3416): a harness's own
+// command, to run outside its sandbox.
+const ApprovalKindHarnessCommand = "harness_command"
+
+// The states an approval's open, read and claim answer (#3416) — the protocol's
+// words, relayed verbatim.
+const (
+	ApprovalOpened      = "opened"
+	ApprovalAlreadyOpen = "already_open"
+	ApprovalRefused     = "refused"
+	ApprovalUsable      = "usable"
+	ApprovalGranted     = "granted"
+	ApprovalPending     = "pending"
+	ApprovalConsumed    = "consumed"
+	ApprovalExpired     = "expired"
+	ApprovalDenied      = "denied"
+	ApprovalNotFound    = "not_found"
+)
+
+// ApprovalOpen is an open's answer (#3416), mirroring the protocol's
+// approval-open-response: State is opened, already_open or refused.
+// ApprovalID is set for opened and already_open; SameAction only means
+// something for already_open; Class only for refused. Instruction is always
+// the sentence the agent relays.
+type ApprovalOpen struct {
+	State       string
+	ApprovalID  string
+	SameAction  bool
+	Class       string
+	Instruction string
+}
+
+// ApprovalVerdict is a read's or a claim's answer (#3416), mirroring the
+// protocol's approval-read-response and approval-claim-response: Action is set
+// only for usable and granted; Class and Instruction only for refused. 🔴
+// Action is tenant content: never logged.
+type ApprovalVerdict struct {
+	State       string
+	Action      string
+	Class       string
+	Instruction string
+}

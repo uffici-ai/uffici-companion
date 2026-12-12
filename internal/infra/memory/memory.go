@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/infra/approvalsim"
 	"github.com/uffici-ai/uffici-companion/internal/infra/logsim"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 )
@@ -68,6 +69,8 @@ type Host struct {
 	agentID string
 	// settings is the agent's harness settings block (#3433).
 	settings protocol.SettingsRelay
+	// approvals is the harness approvals (#3416), the stand-ins' shared table.
+	approvals *approvalsim.Book
 }
 
 // AgentID is the stand-in agent's id the memory host stamps on its harness
@@ -109,6 +112,7 @@ func New() *Host {
 		callNames:     map[string]string{},
 		statuses:      map[string]contracts.ConversationStatus{},
 		agentID:       AgentID,
+		approvals:     approvalsim.NewBook(),
 	}
 }
 

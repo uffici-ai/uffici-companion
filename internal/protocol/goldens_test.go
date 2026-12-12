@@ -56,6 +56,14 @@ func newFor(t *testing.T, schema string) any {
 		return &LogBatch{}
 	case "log-batch-response":
 		return &LogBatchResponse{}
+	case "approval-claim-response":
+		return &ApprovalClaimResponse{}
+	case "approval-open-request":
+		return &ApprovalOpenRequest{}
+	case "approval-open-response":
+		return &ApprovalOpenResponse{}
+	case "approval-read-response":
+		return &ApprovalReadResponse{}
 	case "memory-forget-request":
 		return &MemoryForgetRequest{}
 	case "memory-forget-response":
@@ -131,6 +139,8 @@ var clientBodies = map[string]bool{
 	"transfer-request": true,
 	// The reconcile mint and the status read (#3420).
 	"reconcile-ticket-request": true, "conversation-status-request": true,
+	// An approval's open (#3416); the read and the claim carry no body.
+	"approval-open-request": true,
 }
 
 type golden struct{ schema, name string }

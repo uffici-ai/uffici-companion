@@ -800,6 +800,12 @@ func (s *Surface) features(settingsAsked bool) []string {
 			features = append(features, wire.FeatureConversationFolders)
 		}
 	}
+	// 🔴 `approvals` only when all THREE approval ops are served (#3416): a plugin
+	// told so asks a person before its harness runs a command outside its sandbox.
+	if s.calls[wire.OpApprovalsOpen] != nil && s.calls[wire.OpApprovalsRead] != nil &&
+		s.calls[wire.OpApprovalsClaim] != nil {
+		features = append(features, wire.FeatureApprovals)
+	}
 	// `status.report` is the surface's own op, always served (#3255).
 	features = append(features, wire.FeatureStatusReport, wire.FeatureStatusDetail)
 	// 🔴 `harnessSettings` only to a plugin that declared the capability

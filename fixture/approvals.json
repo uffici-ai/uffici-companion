@@ -1,0 +1,84 @@
+{
+  "v": 1,
+  "conversations": {
+    "release": {
+      "id": "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e",
+      "offset": "c0001",
+      "entries": [
+        {
+          "id": "e1",
+          "cursor": "c0002",
+          "at": "2026-12-12T10:00:00Z",
+          "kind": "message",
+          "text": "Please run the release build.",
+          "author": { "type": "member", "id": "m1", "label": "Ana Marques", "self": false }
+        }
+      ]
+    },
+    "cleanup": {
+      "id": "8c9d0e1f-2a3b-4c4d-9e5f-6a7b8c9d0e1f",
+      "offset": "c0001",
+      "entries": [
+        {
+          "id": "e2",
+          "cursor": "c0002",
+          "at": "2026-12-12T10:05:00Z",
+          "kind": "message",
+          "text": "Please clear the build cache.",
+          "author": { "type": "member", "id": "m1", "label": "Ana Marques", "self": false }
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "step": "refuseNextApproval",
+      "class": "ask_unavailable",
+      "note": "The first open is refused as when nobody can answer; the agent relays the platform's sentence."
+    },
+    {
+      "step": "ring",
+      "conversation": "release",
+      "reason": "mentioned",
+      "causeEntry": "e1",
+      "throughCursor": "c0002",
+      "deadlineMs": 30000
+    },
+    { "step": "expectAck", "outcome": "accepted", "session": "fresh", "withinMs": 10000 },
+    {
+      "step": "awaitApproval",
+      "conversation": "release",
+      "as": "build",
+      "withinMs": 30000,
+      "note": "The harness asked to run a command outside its sandbox and the plugin opened an approval."
+    },
+    { "step": "expectClose", "outcome": "answered", "withinMs": 30000 },
+    {
+      "step": "answerApproval",
+      "approval": "build",
+      "verdict": "allow_once",
+      "note": "A person approves once: the answer message is appended and the agent rung with it as the cause."
+    },
+    { "step": "expectAck", "outcome": "accepted", "withinMs": 10000 },
+    { "step": "expectClose", "outcome": "answered", "withinMs": 30000 },
+    {
+      "step": "ring",
+      "conversation": "cleanup",
+      "reason": "mentioned",
+      "causeEntry": "e2",
+      "throughCursor": "c0002",
+      "deadlineMs": 30000
+    },
+    { "step": "expectAck", "outcome": "accepted", "session": "fresh", "withinMs": 10000 },
+    { "step": "awaitApproval", "conversation": "cleanup", "as": "cache", "withinMs": 30000 },
+    { "step": "expectClose", "outcome": "answered", "withinMs": 30000 },
+    {
+      "step": "expireApproval",
+      "approval": "cache",
+      "note": "Nobody answered in time: the platform's note is appended and the agent rung with it."
+    },
+    { "step": "expectAck", "outcome": "accepted", "withinMs": 10000 },
+    { "step": "expectClose", "outcome": "answered", "withinMs": 30000 }
+  ],
+  "assert": { "ringsDelivered": 4 }
+}

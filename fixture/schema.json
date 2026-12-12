@@ -223,6 +223,10 @@
             "expectUpload",
             "setSettings",
             "expectInstanceReport",
+            "awaitApproval",
+            "answerApproval",
+            "expireApproval",
+            "refuseNextApproval",
             "wait"
           ]
         },
@@ -291,6 +295,24 @@
             "state": { "type": "string", "minLength": 1 },
             "reason": { "type": "string", "minLength": 1 }
           }
+        },
+        "as": {
+          "type": "string",
+          "minLength": 1,
+          "description": "awaitApproval (#3416): the label the opened approval's id is bound to, for a later answerApproval or expireApproval."
+        },
+        "approval": {
+          "type": "string",
+          "minLength": 1,
+          "description": "answerApproval, expireApproval (#3416): the label an earlier awaitApproval bound."
+        },
+        "verdict": {
+          "enum": ["allow_once", "deny_once"],
+          "description": "answerApproval (#3416): the person's verdict, once only either way."
+        },
+        "class": {
+          "enum": ["terms_overdue", "approvals_off", "invalid_action", "action_too_long", "ask_unavailable"],
+          "description": "refuseNextApproval (#3416): the refusal class the next approvals.open answers, with its sentence."
         },
         "afterFirstPost": { "type": "boolean" },
         "afterMs": { "type": "integer", "minimum": 0 },

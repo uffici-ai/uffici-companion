@@ -341,3 +341,14 @@ func (s *store) toolResult(conversationID, name string) (ScriptResult, bool, err
 	}
 	return ScriptResult{}, false, nil
 }
+
+// lastCursor is the cursor of a conversation's newest entry, or "" for none.
+func (s *store) lastCursor(name string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	state, ok := s.byName[name]
+	if !ok || len(state.entries) == 0 {
+		return ""
+	}
+	return state.entries[len(state.entries)-1].Cursor
+}

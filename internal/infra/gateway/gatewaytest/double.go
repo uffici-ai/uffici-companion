@@ -32,6 +32,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/uffici-ai/uffici-companion/internal/infra/approvalsim"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 )
 
@@ -182,6 +183,11 @@ type Double struct {
 	// harnessSettings is the block every later hello carries (#3433); nil
 	// carries none, as a gateway older than the field.
 	harnessSettings *protocol.HarnessSettings
+	// approvals is the harness approvals (#3416), the stand-ins' shared table,
+	// and whether the routes answer `unsupported`.
+	approvals            *approvalsim.Book
+	approvalsUnsupported bool
+	approvalCalls        []ApprovalCall
 }
 
 type ringed struct {
@@ -216,6 +222,7 @@ func New() *Double {
 		logsTickets:      map[string]bool{},
 		reconcileTickets: map[string]bool{},
 		statuses:         map[string]string{},
+		approvals:        approvalsim.NewBook(),
 	}
 	d.Server = httptest.NewTLSServer(http.HandlerFunc(d.serve))
 	return d
@@ -258,7 +265,7 @@ func (d *Double) SetTools(conversationID string, tools []protocol.ToolDescriptor
 
 // Inject queues scripted answers for a route key: `connect`, `conversation`,
 // `entries`, `opener`, `posts`, `close`, `doorbell`, `tools`, `tool-calls`,
-// `tool-reruns`, `memory`.
+// `tool-reruns`, `memory`, `approvals`.
 func (d *Double) Inject(route string, answers ...Injected) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -347,6 +354,8 @@ func (d *Double) serve(w http.ResponseWriter, r *http.Request) {
 		d.control(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/v1/requests/") && strings.HasSuffix(path, "/close"):
 		d.closeRoute(w, r)
+	case strings.HasPrefix(path, "/v1/requests/") && strings.Contains(path, "/approvals"):
+		d.approvalsRoute(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/v1/requests/") && strings.Contains(path, "/transfers"):
 		d.transferRoute(w, r)
 	case path == "/v1/files/download":

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/infra/approvalsim"
 	"github.com/uffici-ai/uffici-companion/internal/infra/logsim"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 )
@@ -60,6 +61,12 @@ type Host struct {
 	settings protocol.SettingsRelay
 	// logger is the run log (#3432); nil writes nothing.
 	logger *slog.Logger
+	// approvals is the harness approvals (#3416), the stand-ins' shared table;
+	// approvalWakes counts the answers and expiries delivered, and approvalRing
+	// is the latest one's ring.
+	approvals     *approvalsim.Book
+	approvalWakes int
+	approvalRing  contracts.Ring
 }
 
 // ToolCallRecord is one tool call that reached the host (#2349). The arguments
@@ -140,7 +147,7 @@ func New(script *Script) (*Host, error) {
 	return &Host{
 		Recorder: recorder,
 		script:   script, store: built, requests: map[string]openRequest{}, rung: map[string]string{},
-		files: files, platform: newFactsState(script),
+		files: files, platform: newFactsState(script), approvals: approvalsim.NewBook(),
 	}, nil
 }
 

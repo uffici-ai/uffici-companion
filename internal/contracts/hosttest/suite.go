@@ -73,6 +73,9 @@ type Subject struct {
 	// of the contract (only a stand-in can answer one); what is, is what the
 	// host delivers and keeps.
 	SetHarnessSettings func(revision int, settings json.RawMessage) error
+	// Approvals are the stand-in's approval doors (#3416): a person's answer, an
+	// expiry, a scripted refusal.
+	Approvals ApprovalControls
 }
 
 // Factory builds a Subject seeded with the standard transcript below.
@@ -443,6 +446,7 @@ func Run(t *testing.T, name string, factory Factory) {
 		})
 
 		runPlatformFacts(t, factory)
+		runApprovals(t, factory)
 		runHarnessSettings(t, factory)
 
 		t.Run("a logs ticket answers the policy and a push is taken whole", func(t *testing.T) {

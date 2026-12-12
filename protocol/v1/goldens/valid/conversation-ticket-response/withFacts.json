@@ -5,6 +5,7 @@
 	"organizationId": "c0ffee00-1d2e-4f3a-8b4c-5d6e7f8a9b0c",
 	"platformFeatures": [
 		"recallTrigger",
-		"instanceFacts"
+		"instanceFacts",
+		"approvals"
 	]
 }

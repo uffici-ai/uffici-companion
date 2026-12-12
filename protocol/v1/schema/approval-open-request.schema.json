@@ -1,0 +1,22 @@
+{
+	"$id": "https://uffici.ai/schemas/agents/v1/approval-open-request.schema.json",
+	"title": "approval-open-request",
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"type": "object",
+	"properties": {
+		"kind": {
+			"type": "string",
+			"enum": [
+				"harness_command"
+			]
+		},
+		"action": {
+			"type": "string"
+		}
+	},
+	"required": [
+		"kind",
+		"action"
+	],
+	"additionalProperties": false
+}

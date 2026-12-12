@@ -1,0 +1,5 @@
+{
+	"state": "refused",
+	"class": "ask_unavailable",
+	"instruction": "This command needs a person's approval to run outside your sandbox, and no one is present, so it did not run. Tell the person you could not do it this way."
+}

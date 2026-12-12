@@ -1,0 +1,7 @@
+{
+	"error": {
+		"class": "not_found",
+		"instruction": "That approval is no longer there, so the command did not run. Ask again if it is still needed.",
+		"retryable": false
+	}
+}

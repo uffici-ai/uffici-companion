@@ -177,6 +177,10 @@ func TestEveryStructMatchesItsSchema(t *testing.T) {
 	cases := map[string]any{
 		"ack":                          Ack{},
 		"cancel":                       Cancel{},
+		"approval-claim-response":      ApprovalClaimResponse{},
+		"approval-open-request":        ApprovalOpenRequest{},
+		"approval-open-response":       ApprovalOpenResponse{},
+		"approval-read-response":       ApprovalReadResponse{},
 		"close-request":                CloseRequest{},
 		"close-response":               CloseResponse{},
 		"connect-ticket-request":       ConnectTicketRequest{},

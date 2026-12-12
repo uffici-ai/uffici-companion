@@ -923,3 +923,38 @@ func TestRerunIsAdvertisedOnlyBesideToolsWhenServed(t *testing.T) {
 		})
 	}
 }
+
+// 🔴 #3416: `approvals` is advertised exactly when ALL THREE approval ops are
+// served — a plugin told so asks a person before its harness runs a command, and
+// a claim answered `unknown_op` would strand a grant a person already gave.
+func TestApprovalsAreAdvertisedOnlyWhenAllThreeOpsAreServed(t *testing.T) {
+	serve := func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage("{}"), nil }
+	for name, tc := range map[string]struct {
+		calls map[string]CallHandler
+		want  bool
+	}{
+		"all three": {map[string]CallHandler{
+			wire.OpApprovalsOpen: serve, wire.OpApprovalsRead: serve, wire.OpApprovalsClaim: serve,
+		}, true},
+		"no claim": {map[string]CallHandler{wire.OpApprovalsOpen: serve, wire.OpApprovalsRead: serve}, false},
+		"none":     {map[string]CallHandler{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRigWith(t, Options{Calls: tc.calls})
+			conn := r.dial(t, testToken, true)
+			hello := receive(t, conn)
+			features, _ := hello["features"].([]any)
+			got := false
+			for _, feature := range features {
+				got = got || feature == wire.FeatureApprovals
+			}
+			if got != tc.want {
+				t.Fatalf("features %v: approvals advertised = %v, want %v", features, got, tc.want)
+			}
+			raw, _ := json.Marshal(hello)
+			if err := wire.Validate(raw); err != nil {
+				t.Fatalf("the hello fails its own schema: %v", err)
+			}
+		})
+	}
+}

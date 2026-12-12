@@ -132,7 +132,8 @@ per-conversation resolution. `statusReport` means the plugin may call
 [`status.report`](#statusreport). `harnessSettings`, announced only to a plugin
 that declared the capability of that name, means the companion relays the agent's
 harness settings; `instanceReport` means the plugin may call
-[`instance.report`](#instancereport). An absent list means none, and a plugin ignores
+[`instance.report`](#instancereport). `approvals` means the plugin may call the three
+[`approvals.*`](#approvalsopen-approvalsread-approvalsclaim) ops. An absent list means none, and a plugin ignores
 a name it does not know.
 
 `harnessSettings`, sent only to a plugin that declared the capability and only once
@@ -366,6 +367,21 @@ refused with `not_permitted` and nothing is sent — and each is sent at most on
 - A failure is answered as it came, `upstream_failed` with Uffici's class in `upstream` and its sentence as the `instruction`, for the agent to relay.
 - Facts, queries and hits never reach a log line. The companion logs one line per op: the op, the request and the class.
 - Sent only to a companion whose `hello` lists the `memory` feature, which it announces only when it serves all four.
+
+#### `approvals.open`, `approvals.read`, `approvals.claim`
+
+A person's approval for the harness's own command — one the harness would run
+outside its sandbox. Every op is bound to the request the plugin is answering, like
+a tool call: a `requestId` the companion did not deliver is `not_permitted` and
+nothing is sent. Uffici decides everything: whether the agent may ask at all,
+whether anyone is present to answer, and the sentence the agent relays.
+
+- **`approvals.open`** `{requestId, kind, action}` → one of `{state: "opened", approvalId, instruction}`, `{state: "already_open", approvalId, sameAction, instruction}` or `{state: "refused", class, instruction}`. `kind` is `harness_command`; `action` is the command's text exactly as it will run. Uffici refuses an action that is empty, not well-formed or longer than 8,192 code points (`invalid_action`, `action_too_long`), an agent set never to ask (`approvals_off`), a request nobody can answer (`ask_unavailable`) and an organization paused on its terms (`terms_overdue`). One approval is pending per conversation: the same action again answers `already_open` with `sameAction: true`, another action `sameAction: false`. Unless refused, the agent relays `instruction` and ends its turn; it is rung again when a person answers, or when nobody did in time.
+- **`approvals.read`** `{requestId, approvalId}` → `{state: "usable", action}` or a state alone: `pending`, `consumed`, `expired`, `denied`, `not_found`. It changes nothing.
+- **`approvals.claim`** `{requestId, approvalId}` → `{state: "granted", action}`, `{state: "refused", class, instruction}` (`terms_overdue`, `approvals_off`) or a state alone. Call it only at the moment the harness asks to run the command, and run exactly the `action` it returns. 🔴 A grant is granted **once**, from any request of the agent in that conversation; a repeat claim answers `consumed`. A claim whose answer is lost has spent the grant, and the agent asks again.
+- The `action` comes back only through a `usable` read or a `granted` claim. The companion never logs it: one line per op carries the op, the request, the approval, the state and the action's length.
+- A failure is answered `upstream_failed` with Uffici's class in `upstream` and its sentence as the `instruction`. Uffici's class `unsupported` means approvals are not available on this platform yet: the plugin treats the harness's command as one no person can approve.
+- Sent only to a companion whose `hello` lists the `approvals` feature.
 
 #### `files.download`, `files.upload`
 

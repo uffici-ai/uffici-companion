@@ -824,3 +824,50 @@ type ReleaseResponse struct {
 	// machine then takes the latest release.
 	Version *string `json:"version"`
 }
+
+// ── Approvals (#3416) ──────────────────────────────────────────────────────
+
+// PlatformFeatureApprovals is the platform feature that says the three
+// approval routes are served (#3416).
+const PlatformFeatureApprovals = "approvals"
+
+// ApprovalKindHarnessCommand is the one approval kind: a harness's own command,
+// to run outside its sandbox.
+const ApprovalKindHarnessCommand = "harness_command"
+
+// ApprovalOpenRequest is `POST /v1/requests/:id/approvals`' body. The request
+// is the path's; the body names none. 🔴 Action is tenant content: never logged.
+type ApprovalOpenRequest struct {
+	Kind   string `json:"kind"`
+	Action string `json:"action"`
+}
+
+// ApprovalOpenResponse answers an open: `opened` (ApprovalID, Instruction),
+// `already_open` (ApprovalID, SameAction, Instruction) or `refused` (Class,
+// Instruction). One struct decodes every arm.
+type ApprovalOpenResponse struct {
+	State      string `json:"state"`
+	ApprovalID string `json:"approvalId,omitempty"`
+	// SameAction is a pointer so `false` is sent: `already_open` requires it.
+	SameAction  *bool  `json:"sameAction,omitempty"`
+	Class       string `json:"class,omitempty"`
+	Instruction string `json:"instruction"`
+}
+
+// ApprovalReadResponse answers `GET /v1/requests/:id/approvals/:approvalId`:
+// `usable` with the approved Action, or a state alone. 🔴 Action is tenant
+// content: never logged.
+type ApprovalReadResponse struct {
+	State  string `json:"state"`
+	Action string `json:"action,omitempty"`
+}
+
+// ApprovalClaimResponse answers `POST …/approvals/:approvalId/claim`:
+// `granted` with the Action, `refused` with a Class and Instruction, or a
+// state alone. 🔴 Action is tenant content: never logged.
+type ApprovalClaimResponse struct {
+	State       string `json:"state"`
+	Action      string `json:"action,omitempty"`
+	Class       string `json:"class,omitempty"`
+	Instruction string `json:"instruction,omitempty"`
+}

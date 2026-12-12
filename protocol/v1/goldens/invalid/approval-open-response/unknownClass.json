@@ -1,0 +1,8 @@
+{
+	"reason": "a refusal's class is one of the five the platform answers (#3416)",
+	"value": {
+		"state": "refused",
+		"class": "busy",
+		"instruction": "x"
+	}
+}

@@ -26,6 +26,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/infra/approvalsim"
 	"github.com/uffici-ai/uffici-companion/internal/schemas"
 
 	contract "github.com/uffici-ai/uffici-companion/fixture"
@@ -235,6 +236,15 @@ type Step struct {
 	State string            `json:"state,omitempty"`
 	Entry *EntryExpectation `json:"entry,omitempty"`
 
+	// awaitApproval (#3416): the label the opened approval's id is bound to.
+	// answerApproval / expireApproval: the label of an approval an earlier
+	// awaitApproval bound; answerApproval's verdict (allow_once | deny_once).
+	// refuseNextApproval: the refusal class the next open answers.
+	As       string `json:"as,omitempty"`
+	Approval string `json:"approval,omitempty"`
+	Verdict  string `json:"verdict,omitempty"`
+	Class    string `json:"class,omitempty"`
+
 	// injectCancel
 	AfterFirstPost bool `json:"afterFirstPost,omitempty"`
 	AfterMs        int  `json:"afterMs,omitempty"`
@@ -309,6 +319,7 @@ var knownSteps = map[string]bool{
 	"expectToolCall": true, "expectToolRerun": true, "expectMemory": true,
 	"interruptNextUpload": true, "expectUpload": true,
 	"setSettings": true, "expectInstanceReport": true,
+	"awaitApproval": true, "answerApproval": true, "expireApproval": true, "refuseNextApproval": true,
 }
 
 var knownMatchers = map[string]bool{"nonEmpty": true, "contains": true, "matches": true, "question": true}
@@ -424,6 +435,8 @@ func (s *Script) Validate() error {
 	// everything up front and never exercising `appendEntries` at all.
 	appended := map[string]map[string]bool{}
 	rings := 0
+	// approvals is every label an earlier awaitApproval bound (#3416).
+	approvals := map[string]bool{}
 	for i, step := range s.Steps {
 		if !knownSteps[step.Step] {
 			return fmt.Errorf("fixture: step %d names an unknown kind %q — a typo here removes an assertion silently", i, step.Step)
@@ -492,6 +505,10 @@ func (s *Script) Validate() error {
 			}
 			if step.Key == "" || step.State == "" || step.Revision == nil || step.WithinMs <= 0 {
 				return fmt.Errorf("fixture: step %d expects an instance report with no key, state, revision or withinMs", i)
+			}
+		case "awaitApproval", "answerApproval", "expireApproval", "refuseNextApproval":
+			if err := s.validateApprovalStep(i, step, approvals); err != nil {
+				return err
 			}
 		case "expectToolCall":
 			if step.Name == "" {
@@ -603,4 +620,32 @@ func knownMemoryOp(op string) bool {
 		}
 	}
 	return false
+}
+
+// validateApprovalStep refuses an approval step that could not act truthfully
+// (#3416): a conversation the script does not declare, a label bound twice or
+// never bound, a verdict or a refusal class the platform does not have.
+func (s *Script) validateApprovalStep(i int, step Step, approvals map[string]bool) error {
+	switch step.Step {
+	case "awaitApproval":
+		if _, ok := s.Conversations[step.Conversation]; !ok {
+			return fmt.Errorf("fixture: step %d awaits an approval in conversation %q, which the script does not declare", i, step.Conversation)
+		}
+		if step.As == "" || approvals[step.As] {
+			return fmt.Errorf("fixture: step %d binds an approval to %q, which is empty or already bound", i, step.As)
+		}
+		approvals[step.As] = true
+	case "answerApproval", "expireApproval":
+		if !approvals[step.Approval] {
+			return fmt.Errorf("fixture: step %d names approval %q, which no earlier awaitApproval bound", i, step.Approval)
+		}
+		if step.Step == "answerApproval" && approvalsim.Answers[step.Verdict] == "" {
+			return fmt.Errorf("fixture: step %d answers %q; a verdict is allow_once or deny_once", i, step.Verdict)
+		}
+	case "refuseNextApproval":
+		if approvalsim.Refusals[step.Class] == "" {
+			return fmt.Errorf("fixture: step %d refuses with %q, which is not one of the platform's refusal classes", i, step.Class)
+		}
+	}
+	return nil
 }

@@ -47,6 +47,14 @@ const (
 	OpFilesFolder = "files.folder"
 )
 
+// A person's approval for the harness's own command (#3416): three call ops,
+// served only together, each bound to a request this companion delivered.
+const (
+	OpApprovalsOpen  = "approvals.open"
+	OpApprovalsRead  = "approvals.read"
+	OpApprovalsClaim = "approvals.claim"
+)
+
 // OpStatusReport is the plugin's statement that its harness instance can, or
 // cannot, answer (#3255). Served by the surface itself.
 const OpStatusReport = "status.report"

@@ -378,6 +378,11 @@ const FeatureStatusDetail = "statusDetail"
 // announced this, because an older companion's schema refuses it.
 const FeatureRecallTrigger = "recallTrigger"
 
+// FeatureApprovals says the plugin may call the three `approvals.*` ops (#3416):
+// open an approval for the harness's own command, read it, claim its grant.
+// Announced only when all three are served.
+const FeatureApprovals = "approvals"
+
 // Cause is the recorded human cause a request answers.
 type Cause struct {
 	EntryID  string `json:"entryId"`

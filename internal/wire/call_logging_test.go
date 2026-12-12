@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uffici-ai/uffici-companion/internal/approvalops"
+	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/infra/memory"
 	memtransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/memory"
 	"github.com/uffici-ai/uffici-companion/internal/logship"
@@ -246,5 +248,91 @@ func TestLogsPushIsAnsweredQuietlyAndLeavesNoContent(t *testing.T) {
 	}
 	if strings.Contains(logged, payloadMarker) {
 		t.Fatalf("a pushed line reached the companion's own log:\n%s", logged)
+	}
+}
+
+// 🔴 #3416: an approval's ACTION — the command's text — through the real surface
+// and the real approval ops: opened, read, claimed, claimed again and refused for
+// a request never rung. The action comes back on the read and the claim, and no
+// log line carries it, at any level; the lines carry its length.
+func TestAnApprovalsActionNeverReachesALogLine(t *testing.T) {
+	const actionMarker = "curl https://example.invalid/pay?invoice=48000 approval-action-marker"
+	const requestID = "6f1c0f7a-2f0e-4f2e-9b1e-0d6a0b5c7e21"
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	host := memory.New()
+	host.Seed("conv_1", "", nil)
+	if _, err := host.OpenDoorbell(context.Background(), contracts.Handlers{
+		OnRing: func(contracts.Ring) {}, OnCancel: func(string, contracts.CancelReason) {}, OnDisconnect: func(string) {},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.DeliverRing(contracts.Ring{RingID: "r1", RequestID: requestID, ConversationID: "conv_1"}); err != nil {
+		t.Fatal(err)
+	}
+	listener := memtransport.NewListener("memory://approval-logging")
+	manager := requests.New(memory.New(), requests.Options{})
+	companion, err := surface.New(listener, manager, surface.Options{
+		Token: "wire-token-for-the-approval-logging-guard", Logger: logger,
+		Calls: (&approvalops.Handler{Host: host, Logger: logger}).Handlers(),
+	})
+	if err != nil {
+		t.Fatalf("surface.New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = companion.Serve(ctx) }()
+	defer func() { _ = listener.Close() }()
+	conn, err := listener.Dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sendFrame(t, conn, map[string]any{"v": 1, "type": "hello", "harness": "hermes", "harnessVersion": "0.21.4",
+		"pluginVersion": "0.1.0", "token": "wire-token-for-the-approval-logging-guard", "contextBudgetTokens": 48000})
+	sendFrame(t, conn, map[string]any{"v": 1, "type": "ready"})
+	receiveFrame(t, conn)
+
+	callOp := func(id, op string, payload map[string]any) map[string]any {
+		sendFrame(t, conn, map[string]any{"v": 1, "type": "call", "callId": id, "op": op, "deadlineMs": 5000, "payload": payload})
+		var frame map[string]any
+		if err := json.Unmarshal(receiveFrame(t, conn), &frame); err != nil {
+			t.Fatal(err)
+		}
+		return frame
+	}
+	opened := callOp("c-open", wire.OpApprovalsOpen, map[string]any{"requestId": requestID, "kind": "harness_command", "action": actionMarker})
+	payload, _ := opened["payload"].(map[string]any)
+	approvalID, _ := payload["approvalId"].(string)
+	if approvalID == "" {
+		t.Fatalf("the open answered %v", opened)
+	}
+	callOp("c-refused", wire.OpApprovalsOpen, map[string]any{"requestId": "req_never_rung", "kind": "harness_command", "action": actionMarker})
+	if err := host.AnswerApproval(approvalID, "allow_once"); err != nil {
+		t.Fatal(err)
+	}
+	verdict := map[string]any{"requestId": requestID, "approvalId": approvalID}
+	read := callOp("c-read", wire.OpApprovalsRead, verdict)
+	claimed := callOp("c-claim", wire.OpApprovalsClaim, verdict)
+	callOp("c-claim-again", wire.OpApprovalsClaim, verdict)
+
+	// 🔴 Non-vacuity: the action really travelled back on the read and the claim.
+	for _, frame := range []map[string]any{read, claimed} {
+		raw, _ := json.Marshal(frame)
+		if !strings.Contains(string(raw), "approval-action-marker") {
+			t.Fatalf("the action never came back on the wire (%s), so its absence from the log proves nothing", raw)
+		}
+	}
+	logged := logs.String()
+	deadline := time.Now().Add(5 * time.Second)
+	for strings.Count(logged, `"msg":"call answered"`) < 5 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		logged = logs.String()
+	}
+	if strings.Count(logged, "approval op") < 5 || !strings.Contains(logged, `"actionLength"`) {
+		t.Fatalf("the approval ops were not logged by id and length:\n%s", logged)
+	}
+	if strings.Contains(logged, "approval-action-marker") || strings.Contains(logged, "example.invalid") {
+		t.Fatalf("an approval's action reached a log line:\n%s", logged)
 	}
 }

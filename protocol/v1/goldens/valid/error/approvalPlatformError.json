@@ -1,0 +1,7 @@
+{
+	"error": {
+		"class": "platform_error",
+		"instruction": "The platform could not handle the approval, so the command did not run. Tell the person you could not run it.",
+		"retryable": false
+	}
+}

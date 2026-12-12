@@ -1,0 +1,8 @@
+{
+	"reason": "a claim is refused only by the terms pause or approvals switched off (#3416)",
+	"value": {
+		"state": "refused",
+		"class": "ask_unavailable",
+		"instruction": "x"
+	}
+}

@@ -1,0 +1,7 @@
+{
+	"reason": "🔴 the command's text rides a usable read only — never another state (#3416)",
+	"value": {
+		"state": "pending",
+		"action": "npm install --save-dev vitest"
+	}
+}

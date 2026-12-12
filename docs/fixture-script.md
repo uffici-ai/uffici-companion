@@ -99,6 +99,10 @@ Keyed by a name the steps use; `id` is what travels the wire.
 | `endHarnessSession` | Logs `end the harness session` with the conversation's wire id as `conversation`, then waits `withinMs` for the run's outer driver to end that conversation's session inside the real harness — both drivers run the plugin's `dev/end_session.py` in the harness's container, which ends Hermes's live rows for it in `state.db`. The step asserts nothing itself: the script's next ring must ack `fresh` and earn an opener. A run with no driver fails the step |
 | `setSettings` | The platform relays a harness settings block: `revision` and `settings` (an object). Stamped with the script's agent and organization and taken through the one parse every block takes — a refused block fails the run naming the step's index and the previous block stays. An accepted one reaches a plugin that declared the `harnessSettings` capability byte for byte, now or in its next hello; the companion never reads it |
 | `expectInstanceReport` | Waits, `withinMs`, for the LAST `instance report` line (one logged before the step counts) to carry the settings in force at `revision`, the key `key` in `state` (with `reason` when given) and, when given, `entry` — `{index, state, reason?}`, by the SAVED list's index. Not scoped to a request: the report is the instance's. A script whose `platformFeatures` do not name `instanceFacts` is refused at load, since no instance is ever sent to it |
+| `awaitApproval` | Waits, `withinMs`, until the agent opens an approval for its harness's own command in `conversation` that no earlier step bound, and binds its id to the label `as` |
+| `answerApproval` | A person answers the approval bound to `approval` with `verdict` — `allow_once` or `deny_once`, once only either way. The platform's answer message is appended to the conversation and the asking agent is rung with it as the cause; the steps after it are scoped to that ring |
+| `expireApproval` | Nobody answered the approval bound to `approval` in time: it reads `expired`, the platform's note is appended and the asking agent is rung with it, as `answerApproval` does |
+| `refuseNextApproval` | The next approval the agent opens is refused with `class` — `terms_overdue`, `approvals_off`, `invalid_action`, `action_too_long` or `ask_unavailable` — and the platform's sentence for it |
 | `wait` | `ms` |
 
 🔴 **Every expectation is scoped to the CURRENT request** — the one the most
@@ -180,6 +184,8 @@ it signals therefore counts as well.
 Both first-conversation runs require all three sources, all three canaries, and both
 restart counts equal to the restarts the driver made.
 
+One line per approval step: `awaitApproval` with the label, the approval's id and the conversation; `approval answered` with the id and the verdict; `approval expired` with the id; `approval refusal set` with the class. And one `approval open` line per approval the agent asks for, with its state and the action's length. 🔴 Never the action itself.
+
 One `instance report` line, at `info`, each time the facts the companion hands the host
 for its next connect differ from the last it logged — only while the script's
 `platformFeatures` name `instanceFacts`: `ready`, `notReadyReason`, `signInState`,
@@ -208,6 +214,8 @@ asserting less than its author believed:
 - memory taken down in a conversation the script does not declare;
 - an `interruptNextUpload` after no bytes, which would resume nothing;
 - a `setSettings` with no `revision` or no `settings`;
+- an `awaitApproval` in a conversation the script does not declare, or binding a label that is empty or already bound;
+- an `answerApproval` or `expireApproval` naming a label no earlier `awaitApproval` bound, an answer whose verdict is not `allow_once` or `deny_once`, or a `refuseNextApproval` whose class is not one of the platform's;
 - an `expectInstanceReport` with no `key`, `state`, `revision` or `withinMs`, or in a script whose `platformFeatures` do not name `instanceFacts`;
 - a scripted result for a tool the script's `tools` do not list, or a tool listed twice;
 - cursors that do not strictly increase, which makes a delta range ambiguous;

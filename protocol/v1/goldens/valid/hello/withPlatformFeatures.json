@@ -9,6 +9,7 @@
 	},
 	"platformFeatures": [
 		"recallTrigger",
-		"instanceFacts"
+		"instanceFacts",
+		"approvals"
 	]
 }

@@ -99,6 +99,9 @@ func fixtureSubject(t *testing.T) hosttest.Subject {
 		RefuseStatuses:        func() { host.RefuseStatuses(true) },
 		SetPlatformFeatures:   host.SetPlatformFeatures,
 		SetHarnessSettings:    host.SetHarnessSettings,
+		Approvals: hosttest.ApprovalControls{
+			Answer: host.AnswerApproval, Expire: host.ExpireApproval, RefuseNext: host.RefuseNextApproval,
+		},
 	}
 }
 
@@ -132,6 +135,9 @@ func memorySubject(t *testing.T) hosttest.Subject {
 		RefuseStatuses:        func() { host.RefuseStatuses(errors.New("no answer")) },
 		SetPlatformFeatures:   host.SetPlatformFeatures,
 		SetHarnessSettings:    host.SetHarnessSettings,
+		Approvals: hosttest.ApprovalControls{
+			Answer: host.AnswerApproval, Expire: host.ExpireApproval, RefuseNext: host.RefuseNextApproval,
+		},
 	}
 }
 
@@ -232,6 +238,9 @@ func gatewaySubject(t *testing.T) hosttest.Subject {
 		},
 		SetHarnessSettings: func(revision int, settings json.RawMessage) error {
 			return gatewaySettings(double, revision, settings)
+		},
+		Approvals: hosttest.ApprovalControls{
+			Answer: double.AnswerApproval, Expire: double.ExpireApproval, RefuseNext: double.RefuseNextApproval,
 		},
 	}
 }

@@ -9,7 +9,8 @@
 	},
 	"platformFeatures": [
 		"recallTrigger",
-		"instanceFacts"
+		"instanceFacts",
+		"approvals"
 	],
 	"harnessSettings": {
 		"agentId": "e2a7f46c-aa42-48ec-ae37-a63815f4a700",
