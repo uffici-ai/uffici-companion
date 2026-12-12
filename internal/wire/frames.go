@@ -329,6 +329,11 @@ const FeatureHarnessSettings = "harnessSettings"
 // FeatureInstanceReport says the plugin may call `instance.report` (#3432).
 const FeatureInstanceReport = "instanceReport"
 
+// FeatureInstanceModels says an `instance.report` may carry `models`, the
+// harness's model catalog (#3605). Announced only beside FeatureInstanceReport;
+// a companion without it refuses the field, so a plugin never sends it there.
+const FeatureInstanceModels = "instanceModels"
+
 // FeatureQuestion says a post may carry a question (#2232).
 const FeatureQuestion = "question"
 

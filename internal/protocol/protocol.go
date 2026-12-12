@@ -175,6 +175,8 @@ type InstanceFacts struct {
 	SettingsInForce json.RawMessage `json:"settingsInForce,omitempty"`
 	Model           string          `json:"model,omitempty"`
 	AdapterVersion  string          `json:"adapterVersion"`
+	// Models is the plugin's model catalog (#3605), relayed as it came.
+	Models json.RawMessage `json:"models,omitempty"`
 }
 
 // PluginFacts is the attached plugin's self-description, from its hello (#2236).

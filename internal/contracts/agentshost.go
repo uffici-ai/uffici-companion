@@ -485,6 +485,10 @@ type InstanceFacts struct {
 	SettingsInForce json.RawMessage
 	Model           string
 	AdapterVersion  string
+	// Models is the report's model catalog as the plugin sent it (#3605),
+	// already checked against the local wire's schema; nil when it sent none.
+	// 🔴 Relayed, never read: the companion learns nothing about models.
+	Models json.RawMessage
 }
 
 // Equal reports whether two facts say the same thing — what decides that a
@@ -497,7 +501,7 @@ func (f *InstanceFacts) Equal(other *InstanceFacts) bool {
 		(f.Ready != nil && other.Ready != nil && *f.Ready == *other.Ready)
 	return sameReady && f.NotReadyReason == other.NotReadyReason && f.SignInState == other.SignInState &&
 		bytes.Equal(f.SettingsInForce, other.SettingsInForce) && f.Model == other.Model &&
-		f.AdapterVersion == other.AdapterVersion
+		f.AdapterVersion == other.AdapterVersion && bytes.Equal(f.Models, other.Models)
 }
 
 // ClassifiedError is a host failure with decision 32's two halves: a class for

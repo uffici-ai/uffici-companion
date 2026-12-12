@@ -132,7 +132,9 @@ per-conversation resolution. `statusReport` means the plugin may call
 [`status.report`](#statusreport). `harnessSettings`, announced only to a plugin
 that declared the capability of that name, means the companion relays the agent's
 harness settings; `instanceReport` means the plugin may call
-[`instance.report`](#instancereport). `approvals` means the plugin may call the three
+[`instance.report`](#instancereport). `instanceModels`, only ever beside
+`instanceReport`, means a report may carry `models`; a companion without it
+refuses the field. `approvals` means the plugin may call the three
 [`approvals.*`](#approvalsopen-approvalsread-approvalsclaim) ops. An absent list means none, and a plugin ignores
 a name it does not know.
 
@@ -501,6 +503,13 @@ heartbeat, carrying the facts as they are then. A report differing only in
 while a restart is pending, so it reaches the platform with the next reconnect
 made for any other reason. `openAnswers` is the one field of `settingsInForce`
 the companion looks at, and only to leave it out of that comparison.
+
+`models`, optional, is the harness's model catalog: at most 32 models, each an
+`id` and its reasoning `efforts` in the harness's order (at most 8, lower-case
+tokens) — never a display name, a description or other text the harness's vendor
+wrote. The companion relays it unread with the other facts, and a changed catalog
+is a change like any other. Sent only to a companion whose `hello` lists the
+`instanceModels` feature.
 
 Sent only to a companion whose `hello` lists the `instanceReport` feature.
 

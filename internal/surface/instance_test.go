@@ -151,3 +151,36 @@ func TestAMalformedInstanceReportChangesNothing(t *testing.T) {
 		t.Fatalf("a malformed report changed the facts: %+v", facts)
 	}
 }
+
+// 🔴 #3605: a report's model catalog is relayed byte for byte — compacted, never
+// read — beside the instanceModels feature, and a changed catalog is a change.
+func TestTheModelCatalogIsRelayedUnread(t *testing.T) {
+	var notified atomic.Int32
+	r := newStatusRig(t)
+	r.surface.onInstanceFacts = func() { notified.Add(1) }
+	conn := dialAsking(t, r.rig, false, map[string]any{"adapterVersion": "2.13.0"})
+	hello := receive(t, conn)
+	features, _ := hello["features"].([]any)
+	if !containsAny(features, wire.FeatureInstanceModels) {
+		t.Fatalf("the hello does not announce instanceModels: %v", features)
+	}
+	models := []any{
+		map[string]any{"id": "gpt-6.2-sol", "efforts": []any{"low", "ultra"}},
+		map[string]any{"id": "gpt-6-luna", "efforts": []any{"low"}},
+	}
+	instanceReport(t, conn, "m1", map[string]any{"signInState": "signed_in", "models": models})
+	sent, _ := json.Marshal(models) // what the test's sender put on the wire
+	if got, want := string(r.surface.InstanceFacts().Models), string(sent); got != want {
+		t.Fatalf("relayed %s, want %s", got, want)
+	}
+	before := notified.Load()
+	instanceReport(t, conn, "m2", map[string]any{"signInState": "signed_in", "models": models[:1]})
+	if notified.Load() == before {
+		t.Fatal("a changed catalog was not a change")
+	}
+	result := instanceReport(t, conn, "m3", map[string]any{"signInState": "signed_in",
+		"models": []any{map[string]any{"id": "x", "name": "X", "efforts": []any{}}}})
+	if result["error"] == nil {
+		t.Fatalf("a catalog carrying a name was taken: %v", result)
+	}
+}

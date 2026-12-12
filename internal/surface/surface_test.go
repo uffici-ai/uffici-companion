@@ -748,9 +748,9 @@ func TestAQuestionIsAdvertisedAndRelayed(t *testing.T) {
 	conn := r.dial(t, testToken, true)
 	hello := receive(t, conn)
 	features, _ := hello["features"].([]any)
-	if len(features) != 5 || features[0] != "question" || features[1] != "redelivery" || features[2] != "statusReport" ||
-		features[3] != "statusDetail" || features[4] != "instanceReport" {
-		t.Fatalf("the companion's hello lists %v, want [question redelivery statusReport statusDetail instanceReport] — this rig serves no tool ops", hello["features"])
+	if len(features) != 6 || features[0] != "question" || features[1] != "redelivery" || features[2] != "statusReport" ||
+		features[3] != "statusDetail" || features[4] != "instanceReport" || features[5] != "instanceModels" {
+		t.Fatalf("the companion's hello lists %v, want [question redelivery statusReport statusDetail instanceReport instanceModels] — this rig serves no tool ops", hello["features"])
 	}
 	raw, _ := json.Marshal(hello)
 	if err := wire.Validate(raw); err != nil {

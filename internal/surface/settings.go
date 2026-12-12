@@ -118,6 +118,9 @@ type instanceState struct {
 	model, adapterVersion string
 	signInState           string
 	settingsInForce       json.RawMessage
+	// models is the report's catalog as the plugin sent it (#3605), compacted;
+	// relayed, never read.
+	models json.RawMessage
 }
 
 // instanceOfHello keeps the hello's facts that are inside their bounds; any
@@ -151,7 +154,7 @@ func (s *Surface) InstanceFacts() *contracts.InstanceFacts {
 	}
 	facts := &contracts.InstanceFacts{
 		SignInState: state.signInState, SettingsInForce: bytes.Clone(state.settingsInForce),
-		Model: state.model, AdapterVersion: state.adapterVersion,
+		Model: state.model, AdapterVersion: state.adapterVersion, Models: bytes.Clone(state.models),
 	}
 	if status := s.status.current; status.Reported {
 		ready := status.Ready
@@ -175,6 +178,7 @@ func (s *Surface) instanceChanged() {
 type instanceReportRequest struct {
 	SignInState     string          `json:"signInState"`
 	SettingsInForce json.RawMessage `json:"settingsInForce,omitempty"`
+	Models          json.RawMessage `json:"models,omitempty"`
 }
 
 // serveInstanceReport answers `instance.report` (#3432). Inline, in frame
@@ -190,9 +194,11 @@ func (s *Surface) serveInstanceReport(payload json.RawMessage) (json.RawMessage,
 	}
 	s.mu.Lock()
 	changed := s.instance.signInState != report.SignInState ||
-		!bytes.Equal(s.instance.settingsInForce, compactJSON(report.SettingsInForce))
+		!bytes.Equal(s.instance.settingsInForce, compactJSON(report.SettingsInForce)) ||
+		!bytes.Equal(s.instance.models, compactJSON(report.Models))
 	s.instance.signInState = report.SignInState
 	s.instance.settingsInForce = compactJSON(report.SettingsInForce)
+	s.instance.models = compactJSON(report.Models)
 	s.mu.Unlock()
 	if changed {
 		s.instanceChanged()

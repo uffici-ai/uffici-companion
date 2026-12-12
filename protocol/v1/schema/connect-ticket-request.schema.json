@@ -227,6 +227,33 @@
 				"adapterVersion": {
 					"type": "string",
 					"pattern": "^[0-9A-Za-z.+-]{1,32}$"
+				},
+				"models": {
+					"minItems": 1,
+					"maxItems": 32,
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9._:-]{1,64}$"
+							},
+							"efforts": {
+								"maxItems": 8,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^[a-z]{1,16}$"
+								}
+							}
+						},
+						"required": [
+							"id",
+							"efforts"
+						],
+						"additionalProperties": false
+					}
 				}
 			},
 			"required": [

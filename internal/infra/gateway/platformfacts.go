@@ -181,6 +181,7 @@ func toProtocolInstance(facts *contracts.InstanceFacts) *protocol.InstanceFacts 
 	return &protocol.InstanceFacts{
 		Ready: ready, NotReadyReason: facts.NotReadyReason, SignInState: facts.SignInState,
 		SettingsInForce: bytes.Clone(facts.SettingsInForce), Model: facts.Model, AdapterVersion: facts.AdapterVersion,
+		Models: bytes.Clone(facts.Models),
 	}
 }
 
@@ -228,6 +229,7 @@ func toContractsInstance(facts *protocol.InstanceFacts) *contracts.InstanceFacts
 	return &contracts.InstanceFacts{
 		Ready: facts.Ready, NotReadyReason: facts.NotReadyReason, SignInState: facts.SignInState,
 		SettingsInForce: facts.SettingsInForce, Model: facts.Model, AdapterVersion: facts.AdapterVersion,
+		Models: facts.Models,
 	}
 }
 

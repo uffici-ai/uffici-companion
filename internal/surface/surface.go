@@ -813,7 +813,7 @@ func (s *Surface) features(settingsAsked bool) []string {
 	if settingsAsked {
 		features = append(features, wire.FeatureHarnessSettings)
 	}
-	features = append(features, wire.FeatureInstanceReport)
+	features = append(features, wire.FeatureInstanceReport, wire.FeatureInstanceModels)
 	return features
 }
 
