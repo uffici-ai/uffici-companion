@@ -232,6 +232,8 @@ func reportRunning(ctx context.Context, config Config, health wstransport.Health
 	if logs := health.Logs; logs != nil {
 		say("log lines", describeLogs(*logs))
 	}
+	// 🔴 Reported, never refused (#3433): a revision and a size, never a value.
+	say("settings relay", describeSettingsRelay(health.HarnessSettings))
 	switch health.Doorbell {
 	case wstransport.DoorbellConnected:
 		say("doorbell", fmt.Sprintf("connected (connection %s)", health.ConnectionID))

@@ -1,11 +1,14 @@
 package gatewaytest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 )
@@ -105,4 +108,47 @@ func (d *Double) reconcileStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
+}
+
+// SetHarnessSettings sets the block every later hello carries (#3433); nil
+// carries none.
+func (d *Double) SetHarnessSettings(block *protocol.HarnessSettings) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if block == nil {
+		d.harnessSettings = nil
+		return
+	}
+	copied := *block
+	d.harnessSettings = &copied
+}
+
+// SendSettings sends a `settings` frame on the live doorbell (#3433), checked
+// against the embedded protocol first: the double never sends a frame the
+// gateway could not.
+func (d *Double) SendSettings(block protocol.HarnessSettings) error {
+	raw := mustJSON(protocol.Settings{
+		Envelope: protocol.Envelope{Type: protocol.FrameSettings, V: 1}, HarnessSettings: block,
+	})
+	if err := protocol.Validate("settings", raw); err != nil {
+		return fmt.Errorf("gatewaytest: the settings frame is outside the protocol: %w", err)
+	}
+	return d.SendFrame(raw)
+}
+
+// SendFrame writes raw bytes on the live doorbell, unchecked — a gateway that
+// broke its own protocol, for the companion's refusal cases.
+func (d *Double) SendFrame(raw []byte) error {
+	s, err := d.live()
+	if err != nil {
+		return err
+	}
+	return s.conn.Write(context.Background(), websocket.MessageText, raw)
+}
+
+// Organization is the organization later ticket answers name (#3420).
+func (d *Double) Organization() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.organizationID
 }

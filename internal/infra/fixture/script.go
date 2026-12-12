@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,7 +59,13 @@ type Script struct {
 	// PlatformFeatures is the platform's feature list PlatformFeatures answers
 	// from the start (#3420); nil is the empty list.
 	PlatformFeatures []string `json:"platformFeatures,omitempty"`
+	// AgentID is the stand-in agent's id, stamped on its harness settings
+	// blocks (#3433); empty is DefaultAgentID.
+	AgentID string `json:"agentId,omitempty"`
 }
+
+// DefaultAgentID is the stand-in agent's id when the script names none.
+const DefaultAgentID = "5c4b3a29-1807-4f6e-9d5c-4b3a29180716"
 
 // ScriptMemory scripts the agent's memory (#2385).
 type ScriptMemory struct {
@@ -216,6 +223,18 @@ type Step struct {
 	// many bytes of a PATCH, once.
 	AfterBytes int `json:"afterBytes,omitempty"`
 
+	// setSettings (#3433): the platform relays this harness settings block —
+	// stamped with the script's agent id and organization — to the companion.
+	// expectInstanceReport (#3432): the settings in force carry this revision.
+	Revision *int            `json:"revision,omitempty"`
+	Settings json.RawMessage `json:"settings,omitempty"`
+
+	// expectInstanceReport (#3432): the key, its state, its reason when set
+	// (shared with ring's `reason`), and one path-list entry by its saved index.
+	Key   string            `json:"key,omitempty"`
+	State string            `json:"state,omitempty"`
+	Entry *EntryExpectation `json:"entry,omitempty"`
+
 	// injectCancel
 	AfterFirstPost bool `json:"afterFirstPost,omitempty"`
 	AfterMs        int  `json:"afterMs,omitempty"`
@@ -227,6 +246,14 @@ type Step struct {
 	WithinMs int `json:"withinMs,omitempty"`
 	ForMs    int `json:"forMs,omitempty"`
 	Ms       int `json:"ms,omitempty"`
+}
+
+// EntryExpectation is one path-list entry an `expectInstanceReport` names
+// (#3432): its index in the SAVED list, its state, and its reason when set.
+type EntryExpectation struct {
+	Index  int    `json:"index"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // Assertions is the terminal tally: what must have happened by the end.
@@ -281,6 +308,7 @@ var knownSteps = map[string]bool{
 	"refuseNextQuestion": true, "restartHarness": true, "endHarnessSession": true,
 	"expectToolCall": true, "expectToolRerun": true, "expectMemory": true,
 	"interruptNextUpload": true, "expectUpload": true,
+	"setSettings": true, "expectInstanceReport": true,
 }
 
 var knownMatchers = map[string]bool{"nonEmpty": true, "contains": true, "matches": true, "question": true}
@@ -451,6 +479,19 @@ func (s *Script) Validate() error {
 		case "interruptNextUpload":
 			if step.AfterBytes <= 0 {
 				return fmt.Errorf("fixture: step %d interrupts an upload after %d bytes; it must be after at least one, or nothing is resumed", i, step.AfterBytes)
+			}
+		case "setSettings":
+			if step.Revision == nil || len(step.Settings) == 0 {
+				return fmt.Errorf("fixture: step %d sets harness settings with no revision or no settings", i)
+			}
+		case "expectInstanceReport":
+			// 🔴 A platform that never named the feature is sent no instance, so
+			// the step could never pass: refused at load, not failed at its end.
+			if !slices.Contains(s.PlatformFeatures, contracts.FeatureInstanceFacts) {
+				return fmt.Errorf("fixture: step %d expects an instance report, but the script's platformFeatures do not name %q, so none is ever sent", i, contracts.FeatureInstanceFacts)
+			}
+			if step.Key == "" || step.State == "" || step.Revision == nil || step.WithinMs <= 0 {
+				return fmt.Errorf("fixture: step %d expects an instance report with no key, state, revision or withinMs", i)
 			}
 		case "expectToolCall":
 			if step.Name == "" {

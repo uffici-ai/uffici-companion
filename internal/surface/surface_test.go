@@ -196,6 +196,25 @@ func TestOnHelloHearsOnlyAcceptedHellos(t *testing.T) {
 	}
 }
 
+// A refused hello frees the plugin slot BEFORE its connection is closed: a
+// plugin that sees the close and dials again at once must never be refused
+// `already_attached` by the connection that was already refused (CI saw it).
+func TestARefusedHelloFreesTheSlotBeforeTheClose(t *testing.T) {
+	r := newRig(t)
+	held := make(chan bool, 1)
+	r.surface.beforeClose = func(slotHeld bool) { held <- slotHeld }
+	refused := r.dial(t, "the-wrong-token-------------------", true)
+	waitClosed(t, refused)
+	if <-held {
+		t.Fatal("the refused connection was closed while it still held the plugin slot")
+	}
+	r.surface.beforeClose = nil
+	conn := r.dial(t, testToken, true)
+	if frame := receive(t, conn); frame["type"] != "hello" {
+		t.Fatalf("the next plugin was answered %v, want hello", frame["type"])
+	}
+}
+
 // 🔴 The token is the only thing standing between this wire and a different
 // local process. A wrong one closes with `unauthorized`, never with a hint.
 func TestAWrongTokenIsRefused(t *testing.T) {
@@ -729,8 +748,9 @@ func TestAQuestionIsAdvertisedAndRelayed(t *testing.T) {
 	conn := r.dial(t, testToken, true)
 	hello := receive(t, conn)
 	features, _ := hello["features"].([]any)
-	if len(features) != 4 || features[0] != "question" || features[1] != "redelivery" || features[2] != "statusReport" || features[3] != "statusDetail" {
-		t.Fatalf("the companion's hello lists %v, want [question redelivery statusReport statusDetail] — this rig serves no tool ops", hello["features"])
+	if len(features) != 5 || features[0] != "question" || features[1] != "redelivery" || features[2] != "statusReport" ||
+		features[3] != "statusDetail" || features[4] != "instanceReport" {
+		t.Fatalf("the companion's hello lists %v, want [question redelivery statusReport statusDetail instanceReport] — this rig serves no tool ops", hello["features"])
 	}
 	raw, _ := json.Marshal(hello)
 	if err := wire.Validate(raw); err != nil {

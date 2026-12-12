@@ -1,0 +1,26 @@
+{
+	"reason": "a setting's value in force is a bounded token, never a path (#3432) — dropped by the gateway, never stored",
+	"value": {
+		"instanceId": "d4c3b2a1-f6e5-4d7c-8b9a-0f1e2d3c4b5a",
+		"client": {
+			"name": "uffici-companion",
+			"version": "0.12.0"
+		},
+		"harness": {
+			"kind": "codex",
+			"version": "0.80.0"
+		},
+		"instance": {
+			"adapterVersion": "0.4.1",
+			"settingsInForce": {
+				"revision": 1,
+				"keys": {
+					"model": {
+						"state": "in_force",
+						"value": "/home/person/model"
+					}
+				}
+			}
+		}
+	}
+}

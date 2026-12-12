@@ -81,6 +81,17 @@ type Health struct {
 	// statement of the versions it supports (#2414), for `uffici doctor`.
 	// Absent while no plugin is attached.
 	Harness *HealthHarness `json:"harness,omitempty"`
+	// HarnessSettings is the settings relay's state (#3433): the revision of
+	// the latest block and the size of the last refused one — 🔴 never a key,
+	// never a value. Absent while neither happened.
+	HarnessSettings *HealthHarnessSettings `json:"harnessSettings,omitempty"`
+}
+
+// HealthHarnessSettings is what `uffici doctor` reports of the settings relay
+// (#3433). Revision is nil while no block was accepted.
+type HealthHarnessSettings struct {
+	Revision     *int `json:"revision"`
+	RefusedBytes int  `json:"refusedBytes,omitempty"`
 }
 
 // HealthDrift is a plugin's drift report as `/healthz` carries it. 🔴 No

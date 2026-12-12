@@ -317,8 +317,20 @@ func doctor(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("uffici doctor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	home := flags.String("home", "", "the companion's home directory (default $UFFICI_HOME or ~/.uffici)")
+	resetSettings := flags.Bool("reset-settings", false, "run the plugin's doctor step with --reset-settings and print its answer, nothing else")
 	if err := flags.Parse(args); err != nil {
 		return app.ExitConfig
+	}
+	if *resetSettings {
+		// The plugin's own step on this machine: no gateway is asked.
+		dir, err := companionHome(*home, os.Getenv)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "uffici doctor: %v\n", err)
+			return app.ExitConfig
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		return app.ResetSettings(ctx, app.Config{Home: dir}, stdout)
 	}
 	resolved, err := app.LoadConfig(gatewayEnvironment(*home, os.Getenv), app.Config{Home: *home, Version: build.Version()})
 	if err != nil {

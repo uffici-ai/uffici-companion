@@ -707,3 +707,16 @@ func TestDowngradesQuestionTakesEnterAsNo(t *testing.T) {
 		t.Errorf("no terminal: yes=%v answered=%v", yes, answered)
 	}
 }
+
+// `uffici doctor --reset-settings` asks no gateway (#3431): with no plugin
+// installed it says there is nothing to reset and exits 1, never 0.
+func TestDoctorResetSettingsWithoutAPlugin(t *testing.T) {
+	t.Setenv("UFFICI_GATEWAY_URL", "")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"doctor", "--reset-settings", "--home", t.TempDir()}, &out, &errOut); code != 1 {
+		t.Fatalf("exited %d, want 1\nstdout: %s\nstderr: %s", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "reset") {
+		t.Fatalf("said: %s", out.String())
+	}
+}

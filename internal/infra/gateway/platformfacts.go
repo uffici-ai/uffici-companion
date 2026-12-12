@@ -1,12 +1,14 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"log/slog"
 	"slices"
 	"sync"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/protocol"
 	"github.com/uffici-ai/uffici-companion/internal/statedir"
 )
 
@@ -42,11 +44,15 @@ type platformFacts struct {
 	features      []string
 	featuresKnown bool
 	connectFacts  contracts.ConnectFacts
+	// featuresChanged signals the doorbell that the list changed (#3432), so
+	// its handlers hear of it whichever answer carried it. Buffered: a change
+	// while no doorbell runs waits for the next one.
+	featuresChanged chan struct{}
 }
 
 // newPlatformFacts loads the stored list from dir; an empty dir keeps nothing.
 func newPlatformFacts(dir string, log *slog.Logger) *platformFacts {
-	facts := &platformFacts{dir: dir, log: log}
+	facts := &platformFacts{dir: dir, log: log, featuresChanged: make(chan struct{}, 1)}
 	if dir == "" {
 		return facts
 	}
@@ -99,7 +105,7 @@ func (f *platformFacts) organization() (string, bool) {
 
 // setFeatures replaces the list whole with what the platform just sent — none
 // (an older gateway) is the empty list — and stores it when it changed.
-func (f *platformFacts) setFeatures(features []string) {
+func (f *platformFacts) setFeatures(features []string) bool {
 	next := slices.Clone(features)
 	if next == nil || !validFeatures(next) {
 		next = []string{}
@@ -108,15 +114,22 @@ func (f *platformFacts) setFeatures(features []string) {
 	changed := !f.featuresKnown || !slices.Equal(f.features, next)
 	f.features, f.featuresKnown = next, true
 	f.mu.Unlock()
+	if changed {
+		select {
+		case f.featuresChanged <- struct{}{}:
+		default:
+		}
+	}
 	if !changed || f.dir == "" {
-		return
+		return changed
 	}
 	raw, _ := json.Marshal(storedFeatures{Features: next})
 	if err := statedir.WriteFile(f.dir, PlatformFeaturesFile, raw); err != nil {
 		f.log.Warn("the platform feature list could not be stored", slog.String("errorName", "write_failed"))
-		return
+		return changed
 	}
 	f.log.Info("the platform feature list changed", slog.Int("count", len(next)))
+	return changed
 }
 
 func (f *platformFacts) platformFeatures() ([]string, bool) {
@@ -143,6 +156,85 @@ func (h *Host) Organization() (string, bool) { return h.facts.organization() }
 func (h *Host) PlatformFeatures() ([]string, bool) { return h.facts.platformFeatures() }
 
 // SetConnectFacts sets what the next connect-ticket request carries beyond the
-// host's construction-time fields (#3420). ConnectFacts has no field yet, so
-// nothing reaches the wire; #3432 adds the instance's facts.
+// host's construction-time fields (#3420): the instance's facts (#3432). A
+// change reaches the platform at the doorbell's next heartbeat, once.
 func (h *Host) SetConnectFacts(facts contracts.ConnectFacts) { h.facts.setConnectFacts(facts) }
+
+// instance is the connect ticket's `instance`, as the companion last set it;
+// nil sends none.
+func (f *platformFacts) instance() *protocol.InstanceFacts {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return toProtocolInstance(f.connectFacts.Instance)
+}
+
+// toProtocolInstance maps the facts one to one — relayed, never read.
+func toProtocolInstance(facts *contracts.InstanceFacts) *protocol.InstanceFacts {
+	if facts == nil {
+		return nil
+	}
+	var ready *bool
+	if facts.Ready != nil {
+		value := *facts.Ready
+		ready = &value
+	}
+	return &protocol.InstanceFacts{
+		Ready: ready, NotReadyReason: facts.NotReadyReason, SignInState: facts.SignInState,
+		SettingsInForce: bytes.Clone(facts.SettingsInForce), Model: facts.Model, AdapterVersion: facts.AdapterVersion,
+	}
+}
+
+// instanceChanged reports whether the facts set now differ from those a
+// connection was minted with (#3432): an equal report changes nothing, and
+// neither does one differing only in `settingsInForce.openAnswers` — a
+// volatile count a busy agent re-reports on every answer while a restart is
+// pending. The next reconnect for any other reason carries the latest count.
+func instanceChanged(minted, current *protocol.InstanceFacts) bool {
+	return !withoutVolatile(toContractsInstance(minted)).Equal(withoutVolatile(toContractsInstance(current)))
+}
+
+// volatileSettingsField is the one field of the wire's SettingsInForce the
+// companion strips for the reconnect comparison; every other key is relayed
+// and compared unread.
+const volatileSettingsField = "openAnswers"
+
+// withoutVolatile is facts with `settingsInForce.openAnswers` removed, parsed
+// generically as a JSON object (its values kept as raw bytes, never read); a
+// block that is not one is compared as sent.
+func withoutVolatile(facts *contracts.InstanceFacts) *contracts.InstanceFacts {
+	if facts == nil || len(facts.SettingsInForce) == 0 {
+		return facts
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(facts.SettingsInForce, &object) != nil || object == nil {
+		return facts
+	}
+	// Both sides are re-encoded, present or not, so the top level's key order
+	// never reads as a change.
+	delete(object, volatileSettingsField)
+	stripped, err := json.Marshal(object)
+	if err != nil {
+		return facts
+	}
+	clone := *facts
+	clone.SettingsInForce = stripped
+	return &clone
+}
+
+func toContractsInstance(facts *protocol.InstanceFacts) *contracts.InstanceFacts {
+	if facts == nil {
+		return nil
+	}
+	return &contracts.InstanceFacts{
+		Ready: facts.Ready, NotReadyReason: facts.NotReadyReason, SignInState: facts.SignInState,
+		SettingsInForce: facts.SettingsInForce, Model: facts.Model, AdapterVersion: facts.AdapterVersion,
+	}
+}
+
+// HarnessSettings is the latest harness settings block this host accepted
+// (#3433), kept across doorbell reconnects.
+func (h *Host) HarnessSettings() (contracts.HarnessSettings, bool) { return h.settings.Latest() }
+
+// HarnessSettingsRefused is the byte count of the last block this host refused,
+// 0 when none was — what `/healthz` reports, never the block (#3433).
+func (h *Host) HarnessSettingsRefused() int { return h.settings.RefusedBytes() }

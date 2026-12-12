@@ -632,6 +632,10 @@ uffici sign-in --print-command  # only say what to run
 `uffici doctor` shows such a plugin's version and source, each tool it needs (recorded and
 present), its notice, how to sign in, the plugin's own check, and whether its process is
 running, restarting or was not started — and why.
+It also shows the agent's harness settings the companion relays to the plugin: the
+revision it holds, and the size of a block it refused — never a value.
+`uffici doctor --reset-settings` runs only the plugin's own check with `--reset-settings`
+added and prints its answer; what that resets is the plugin's to say.
 
 Plugin authors: the wire is specified in [docs/local-wire.md](docs/local-wire.md), the
 manifest's schema is [internal/setup/manifest.schema.json](internal/setup/manifest.schema.json),

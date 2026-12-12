@@ -392,6 +392,8 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 			return ExitConfig, err
 		}
 		host = fixtureHost
+		// The run log carries the host's `instance report` lines (#3432).
+		fixtureHost.SetLogger(logger)
 	}
 
 	// The runner is built before the surface exists, so its plugin control is
@@ -466,6 +468,7 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 			}
 			// Through the atomic pointer: this closure serves before the shipper exists.
 			health.Logs = logsHealth(config, logging.shipper.Load(), logging.ring)
+			health.HarnessSettings = healthSettings(host)
 			if listed, ok := toolCalls.CatalogSize(); ok {
 				health.Tools = &wstransport.HealthTools{Listed: listed}
 			}
@@ -525,6 +528,8 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 			wirepkg.OpToolsRerun: toolCalls.Rerun,
 		}, (&memoryops.Handler{Host: host, Logger: logger.With("component", "memory")}).Handlers(), files.Handlers()),
 		OnHello: func() { supervisor.Load().Hello() },
+		// The instance's facts follow the instance to the platform (#3432).
+		OnInstanceFacts: func() { pushInstanceFacts(host, served.Load()) },
 	})
 	if err != nil {
 		return ExitConfig, err
@@ -588,6 +593,12 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 		OnDisconnect: func(reason string) {
 			logger.Warn("the agents host disconnected", slog.String("reason", reason))
 		},
+		// The agent's harness settings, relayed to the plugin unread (#3433) —
+		// the OnRelease pattern.
+		OnHarnessSettings: wire.SetHarnessSettings,
+		// A feature list naming `instanceFacts` for the first time makes the
+		// facts sendable (#3432): the host reconnects once to carry them.
+		OnPlatformFeatures: func([]string) { pushInstanceFacts(host, served.Load()) },
 	})
 	if err != nil {
 		return ExitConfig, err

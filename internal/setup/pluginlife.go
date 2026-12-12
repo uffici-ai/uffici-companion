@@ -293,3 +293,54 @@ func (l *linePrefixer) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// ResetSettingsArg is the one argument `uffici doctor --reset-settings`
+// appends to the manifest's doctor step (#3431). 🔴 The companion names no
+// file and knows nothing of what the plugin resets: it runs the step and
+// prints its answer.
+const ResetSettingsArg = "--reset-settings"
+
+// ErrNoDoctorStep is a home whose plugin declares no doctor step to run.
+var ErrNoDoctorStep = errors.New("the installed plugin has no doctor step — nothing to reset")
+
+// PluginDoctorStep runs the installed plugin's doctor step with extra appended
+// to its command, its output on o.Out prefixed `plugin` (#3431). Nothing else
+// of the doctor runs; a tool that no longer checks out is an error naming it.
+func PluginDoctorStep(ctx context.Context, o PluginDoctorOptions, extra ...string) error {
+	record, err := ReadRecord(o.Home)
+	if err != nil {
+		return err
+	}
+	if !record.IsPluginProcess() || record.DoctorStep == nil {
+		return ErrNoDoctorStep
+	}
+	m, err := InstalledManifest(record)
+	if err != nil {
+		return fmt.Errorf("%w — run uffici setup again", err)
+	}
+	facts := probeFacts{PassEnv: m.Run.PassEnv, Env: o.Env, GOOS: o.GOOS}
+	recorded := map[string]RecordedTool{}
+	for _, tool := range record.Requires {
+		recorded[tool.Tool] = tool
+	}
+	var tools []RecordedTool
+	for _, req := range m.Requires {
+		tool, found := recorded[req.Tool]
+		if !found {
+			return fmt.Errorf("%s: not recorded — run uffici setup again", req.Tool)
+		}
+		if _, err := checkTool(ctx, tool, req, append(tools, tool), facts); err != nil {
+			return fmt.Errorf("%s at %s: %w — run uffici setup again", tool.Tool, tool.Path, err)
+		}
+		tools = append(tools, tool)
+	}
+	step := *record.DoctorStep
+	return runManifestStep(ctx, StepDoctor, -1, step, stepRun{
+		Argv: append(bareCommand(step.Command, tools), extra...), Dir: record.PluginPath, Bound: bounds.doctor,
+		Out: &linePrefixer{out: o.Out, prefix: fmt.Sprintf("  %-12s ", "plugin")},
+		Env: StepEnv(StepDoctor, StepFacts{
+			Tools: tools, PassEnv: m.Run.PassEnv, Env: o.Env, GOOS: o.GOOS,
+			DataDir: record.DataDir, InstanceHome: record.InstanceHome, RunEnv: record.RunStep.Env,
+		}),
+	})
+}

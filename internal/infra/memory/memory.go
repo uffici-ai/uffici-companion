@@ -23,6 +23,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/infra/logsim"
+	"github.com/uffici-ai/uffici-companion/internal/protocol"
 )
 
 // Host is an in-memory AgentsHost.
@@ -63,7 +64,15 @@ type Host struct {
 	connectFacts *contracts.ConnectFacts
 	statuses     map[string]contracts.ConversationStatus
 	statusErr    error
+	// agentID is the stand-in agent's id, stamped on its harness settings.
+	agentID string
+	// settings is the agent's harness settings block (#3433).
+	settings protocol.SettingsRelay
 }
+
+// AgentID is the stand-in agent's id the memory host stamps on its harness
+// settings blocks (#3433).
+const AgentID = "9a1c2b3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d"
 
 // ToolCall is one recorded tool call (#2349).
 type ToolCall struct {
@@ -99,6 +108,7 @@ func New() *Host {
 		answers:       map[string]contracts.ToolResult{},
 		callNames:     map[string]string{},
 		statuses:      map[string]contracts.ConversationStatus{},
+		agentID:       AgentID,
 	}
 }
 
@@ -162,12 +172,18 @@ func (h *Host) OpenDoorbell(ctx context.Context, handlers contracts.Handlers) (c
 		}
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.open {
+		h.mu.Unlock()
 		return nil, fmt.Errorf("memory: the doorbell is already open")
 	}
 	h.handlers = handlers
 	h.open = true
+	h.mu.Unlock()
+	// A connection carries the latest block, as the doorbell's hello does: one
+	// set while no doorbell was open is delivered now, the same one again is not.
+	if block, known := h.settings.Latest(); known && h.settings.Deliver(block) && handlers.OnHarnessSettings != nil {
+		handlers.OnHarnessSettings(block)
+	}
 	return claimFunc(func() error {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -585,3 +601,33 @@ func (h *Host) ConversationStatuses(_ context.Context, conversationIDs []string)
 	}
 	return out, nil
 }
+
+// HarnessSettings is the latest block SetHarnessSettings accepted (#3433).
+func (h *Host) HarnessSettings() (contracts.HarnessSettings, bool) { return h.settings.Latest() }
+
+// SetHarnessSettings plays the platform relaying a harness settings block
+// (#3433): stamped with the stand-in agent's id and the current organization,
+// through the one parse every block takes. A refusal is returned unchanged and
+// the previous block stays; an accepted block reaches OnHarnessSettings — now,
+// when a doorbell is open, else when one opens — only when its revision or
+// organization differs from the last delivered.
+func (h *Host) SetHarnessSettings(revision int, settings json.RawMessage) error {
+	h.mu.Lock()
+	agent, org := h.agentID, h.org
+	h.mu.Unlock()
+	block, err := h.settings.StandInBlock(agent, org, revision, settings)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	open, handler := h.open, h.handlers.OnHarnessSettings
+	h.mu.Unlock()
+	if open && h.settings.Deliver(block) && handler != nil {
+		handler(block)
+	}
+	return nil
+}
+
+// HarnessSettingsRefused is the byte count of the last block refused, 0 when
+// none was (#3433).
+func (h *Host) HarnessSettingsRefused() int { return h.settings.RefusedBytes() }

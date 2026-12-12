@@ -8,6 +8,7 @@
 		"maxPostBytes": 409600
 	},
 	"platformFeatures": [
-		"recallTrigger"
+		"recallTrigger",
+		"instanceFacts"
 	]
 }

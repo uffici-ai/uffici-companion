@@ -105,7 +105,7 @@ func CloseReasons() []CloseReason {
 
 // FrameTypes lists every frame `type` value.
 func FrameTypes() []string {
-	return []string{"hello", "ready", "brief", "ack", "opener", "post", "done", "cancel", "release", "call", "result"}
+	return []string{"hello", "ready", "brief", "ack", "opener", "post", "done", "cancel", "release", "call", "result", "settings"}
 }
 
 // CallErrorClass is a `result` error's class: transport concerns only, a closed
@@ -222,6 +222,17 @@ type PluginHello struct {
 	// the PLUGIN's choice, because a harness's needs are its plugin's to know.
 	// Optional — an older plugin asks nothing.
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
+	// Instance is the instance's facts as the plugin knows them (#3432): the
+	// model id and the adapter's version, relayed unread to the agent's page.
+	// Optional and gated on nothing; any other key inside it is dropped by
+	// decoding into this struct, never a reason to refuse the hello.
+	Instance *Instance `json:"instance,omitempty"`
+}
+
+// Instance is the plugin's hello's `instance`: relayed, never read (#3432).
+type Instance struct {
+	Model          string `json:"model,omitempty"`
+	AdapterVersion string `json:"adapterVersion,omitempty"`
 }
 
 // Capabilities is what a plugin asks of the companion beyond every v1 plugin.
@@ -232,6 +243,10 @@ type Capabilities struct {
 	// ConversationFolders asks for every file op to resolve inside the folder of
 	// the request's conversation, and for `files.folder` (#3255).
 	ConversationFolders bool `json:"conversationFolders,omitempty"`
+	// HarnessSettings asks for the agent's harness settings to be relayed
+	// (#3433): in the companion's hello and as `settings` frames. An empty
+	// object on the wire; present means asked.
+	HarnessSettings *struct{} `json:"harnessSettings,omitempty"`
 }
 
 // PrefetchAttachments is the plugin's prefetch budget, in bytes per brief.
@@ -282,7 +297,37 @@ type CompanionHello struct {
 	// (#2673): every `localPath` on the wire is relative to it. Sent beside the
 	// `files` feature.
 	Workspace string `json:"workspace,omitempty"`
+	// HarnessSettings is the latest block the companion knows (#3433), built at
+	// the moment this hello is sent; only to a plugin that declared the
+	// capability of that name. Relayed unread.
+	HarnessSettings *HarnessSettingsBlock `json:"harnessSettings,omitempty"`
 }
+
+// HarnessSettingsBlock is the harness settings as relayed (#3433): two opaque
+// ids, a revision and the block itself, never read by the companion.
+type HarnessSettingsBlock struct {
+	AgentID        string          `json:"agentId"`
+	OrganizationID string          `json:"organizationId"`
+	Revision       int             `json:"revision"`
+	Settings       json.RawMessage `json:"settings"`
+}
+
+// Settings carries a changed block to the plugin (#3433). Never answered.
+type Settings struct {
+	Envelope
+	AgentID        string          `json:"agentId"`
+	OrganizationID string          `json:"organizationId"`
+	Revision       int             `json:"revision"`
+	Settings       json.RawMessage `json:"settings"`
+}
+
+// FeatureHarnessSettings says the companion relays the agent's harness
+// settings (#3433). Announced only to a plugin whose hello declared the
+// capability of the same name.
+const FeatureHarnessSettings = "harnessSettings"
+
+// FeatureInstanceReport says the plugin may call `instance.report` (#3432).
+const FeatureInstanceReport = "instanceReport"
 
 // FeatureQuestion says a post may carry a question (#2232).
 const FeatureQuestion = "question"

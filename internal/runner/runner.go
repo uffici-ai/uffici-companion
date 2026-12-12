@@ -431,6 +431,11 @@ func (r *Runner) play(ctx context.Context, index int, step fixture.Step) string 
 		return ""
 	case "expectUpload":
 		return r.expectUpload(ctx, step)
+	case "setSettings":
+		// 🔴 The refusal names no value: the error is the parse's own sentence.
+		return errorText(r.host.SetHarnessSettings(*step.Revision, step.Settings))
+	case "expectInstanceReport":
+		return r.expectInstanceReport(ctx, step)
 	default:
 		// Unreachable: Validate refuses unknown steps at load. Stated rather than
 		// ignored, because a silently skipped step is a removed assertion.
@@ -973,4 +978,41 @@ func errorText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// expectInstanceReport waits for the LAST `instance report` the host logged —
+// one logged before the step included — to carry the settings in force at the
+// step's revision, the key in the step's state (and reason, when it names one)
+// and, when it names one, the entry at its saved index (#3432). Not scoped to a
+// request: the report is the instance's, not a turn's.
+func (r *Runner) expectInstanceReport(ctx context.Context, step fixture.Step) string {
+	matched := func() bool {
+		reports := r.host.InstanceReports()
+		if len(reports) == 0 {
+			return false
+		}
+		return instanceReportMatches(reports[len(reports)-1], step)
+	}
+	return r.waitFor(ctx, step.WithinMs, matched,
+		fmt.Sprintf("no instance report at revision %d with %s %s", *step.Revision, step.Key, step.State))
+}
+
+func instanceReportMatches(report fixture.InstanceReport, step fixture.Step) bool {
+	settings := report.Settings
+	if settings == nil || settings.Revision != *step.Revision {
+		return false
+	}
+	key, ok := settings.Keys[step.Key]
+	if !ok || key.State != step.State || (step.Reason != "" && key.Reason != step.Reason) {
+		return false
+	}
+	if step.Entry == nil {
+		return true
+	}
+	for _, entry := range key.Entries {
+		if entry.Index == step.Entry.Index {
+			return entry.State == step.Entry.State && (step.Entry.Reason == "" || entry.Reason == step.Entry.Reason)
+		}
+	}
+	return false
 }

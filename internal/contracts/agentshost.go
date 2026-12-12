@@ -21,6 +21,7 @@
 package contracts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -261,7 +262,32 @@ type Handlers struct {
 	// Optional. An error holds every later frame, in order, until it passes on a
 	// later connection; the context's error ends delivery.
 	BeforeRings func(ctx context.Context) error
+	// OnHarnessSettings hands on the agent's harness settings block (#3433).
+	// Optional: a nil handler drops it, as OnRelease. Called for each accepted
+	// block whose revision or organization differs from the last one this host
+	// delivered, across connections: a reconnect that brings the same block
+	// delivers nothing. 🔴 The block is never read, logged or written to disk.
+	OnHarnessSettings func(HarnessSettings)
+	// OnPlatformFeatures says the platform's feature list changed on the open
+	// doorbell (#3432) — the list as PlatformFeatures now answers it. Optional:
+	// a nil handler drops it. The companion re-reads what it sets through
+	// SetConnectFacts, which depends on the list.
+	OnPlatformFeatures func(features []string)
 }
+
+// HarnessSettings is the agent's harness settings block as the platform relays
+// it (#3433): the two ids, opaque; the revision; and the settings object,
+// which the companion never reads — the plugin does (#3431).
+type HarnessSettings struct {
+	AgentID        string
+	OrganizationID string
+	Revision       int
+	Settings       json.RawMessage
+}
+
+// HarnessSettingsMaxBytes bounds the serialized `settings` field (#3433): a
+// larger block is refused, and the previous one stays.
+const HarnessSettingsMaxBytes = 16 << 10
 
 // DoorbellClaim is one open doorbell connection. Closing it stops delivery.
 type DoorbellClaim interface {
@@ -358,6 +384,11 @@ type AgentsHost interface {
 	// companion does not understand is carried, never branched on.
 	PlatformFeatures() (features []string, known bool)
 
+	// HarnessSettings is the latest harness settings block this host accepted
+	// (#3433), kept across doorbell reconnects; known is false until the first
+	// one arrived. A refused block never replaces it.
+	HarnessSettings() (settings HarnessSettings, known bool)
+
 	// Close releases the host's resources.
 	Close() error
 }
@@ -402,9 +433,46 @@ const ConversationStatusMaxIDs = 200
 var ErrTooManyConversations = errors.New("at most 200 conversations may be asked about in one call")
 
 // ConnectFacts is what a connect-ticket request carries beyond the host's
-// construction-time fields (#3420). It has no field yet: #3432 adds the
-// instance's facts and fills them.
-type ConnectFacts struct{}
+// construction-time fields (#3420).
+type ConnectFacts struct {
+	// Instance is the dedicated instance's facts (#3432), built from the
+	// surface's InstanceFacts() and nothing else, and set only while the
+	// platform's features name FeatureInstanceFacts; nil sends none.
+	Instance *InstanceFacts
+}
+
+// FeatureInstanceFacts is the platform feature that says the connect ticket
+// takes the instance's facts (#3432).
+const FeatureInstanceFacts = "instanceFacts"
+
+// InstanceFacts is what the companion relays of its instance (#3432) — never
+// read or branched on here. Ready and NotReadyReason are the plugin's status;
+// SignInState and SettingsInForce its last `instance.report`; Model and
+// AdapterVersion its hello. 🔴 States, reasons and indexes only: never a path,
+// an account or a token.
+type InstanceFacts struct {
+	Ready          *bool
+	NotReadyReason string
+	SignInState    string
+	// SettingsInForce is the report's object as the plugin sent it, already
+	// checked against the local wire's schema; nil when it sent none.
+	SettingsInForce json.RawMessage
+	Model           string
+	AdapterVersion  string
+}
+
+// Equal reports whether two facts say the same thing — what decides that a
+// report changed nothing (#3432).
+func (f *InstanceFacts) Equal(other *InstanceFacts) bool {
+	if f == nil || other == nil {
+		return f == nil && other == nil
+	}
+	sameReady := (f.Ready == nil && other.Ready == nil) ||
+		(f.Ready != nil && other.Ready != nil && *f.Ready == *other.Ready)
+	return sameReady && f.NotReadyReason == other.NotReadyReason && f.SignInState == other.SignInState &&
+		bytes.Equal(f.SettingsInForce, other.SettingsInForce) && f.Model == other.Model &&
+		f.AdapterVersion == other.AdapterVersion
+}
 
 // ClassifiedError is a host failure with decision 32's two halves: a class for
 // the machine and an instruction the agent relays to the person. A host

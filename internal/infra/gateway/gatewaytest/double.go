@@ -179,6 +179,9 @@ type Double struct {
 	platformFeatures []string
 	reconcileTickets map[string]bool
 	statuses         map[string]string
+	// harnessSettings is the block every later hello carries (#3433); nil
+	// carries none, as a gateway older than the field.
+	harnessSettings *protocol.HarnessSettings
 }
 
 type ringed struct {
@@ -449,15 +452,22 @@ func (d *Double) upgrade(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.sessions = append(d.sessions, s)
 	sequence := len(d.sessions)
-	features := d.platformFeatures
+	features, settings := d.platformFeatures, d.harnessSettings
 	d.mu.Unlock()
-	_ = conn.Write(ctx, websocket.MessageText, mustJSON(protocol.Hello{
+	hello := mustJSON(protocol.Hello{
 		Envelope:         protocol.Envelope{Type: protocol.FrameHello, V: 1},
 		ConnectionID:     fmt.Sprintf("7c5e3a1b-9d8f-4b6a-8c2e-%012d", sequence),
 		HeartbeatSeconds: d.HeartbeatSeconds,
 		Limits:           protocol.HelloLimits{PostsPerMinute: 120, MaxPostBytes: 409600},
 		PlatformFeatures: features,
-	}))
+		HarnessSettings:  settings,
+	})
+	// The double speaks the protocol it pins (#3433): a hello outside it is a
+	// test bug, recorded where the suite reads refusals.
+	if err := protocol.Validate("hello", hello); err != nil {
+		d.refuse("hello: " + err.Error())
+	}
+	_ = conn.Write(ctx, websocket.MessageText, hello)
 	go d.heartbeat(ctx, s)
 	d.readAcks(ctx, s)
 }

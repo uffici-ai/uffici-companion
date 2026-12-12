@@ -84,6 +84,23 @@ type Surface struct {
 	// empty keeps no file.
 	stateDir string
 	now      func() time.Time
+
+	// settings is the harness settings relay (#3433); settingsSend orders its
+	// sends, a hello before any frame on the same connection.
+	settings     settingsState
+	settingsSend sync.Mutex
+	// instance is the attached connection's facts (#3432).
+	instance instanceState
+	// onInstanceFacts hears that InstanceFacts() may have changed (#3432).
+	onInstanceFacts func()
+	// afterHelloSent is a test's seam (#3433): it runs after a hello was sent
+	// and before its connection becomes the block's destination — the window a
+	// block can change in. Nil outside tests.
+	afterHelloSent func()
+	// beforeClose is a test's seam: it runs as a connection is about to be
+	// closed, with whether the plugin slot is held at that moment. Nil outside
+	// tests.
+	beforeClose func(slotHeld bool)
 }
 
 // PrefetchAsked reports the connected plugin's prefetch budget and whether it
@@ -176,6 +193,10 @@ type Options struct {
 	// OnHello is called after every hello the surface accepts (#3254
 	// requirement 19); nil calls nothing.
 	OnHello func()
+	// OnInstanceFacts is called whenever InstanceFacts() may have changed
+	// (#3432) — a hello, a readiness change, an `instance.report`, a detach — on
+	// the surface's goroutines; nil calls nothing.
+	OnInstanceFacts func()
 }
 
 // New builds a Surface over a listener and a request manager.
@@ -207,7 +228,7 @@ func New(listener contracts.Listener, manager *requests.Manager, options Options
 	return &Surface{
 		listener: listener, manager: manager, token: options.Token, log: logger, version: version,
 		calls: options.Calls, workspace: options.Workspace, stateDir: options.StateDir, now: now,
-		onHello: options.OnHello,
+		onHello: options.OnHello, onInstanceFacts: options.OnInstanceFacts,
 	}, nil
 }
 
@@ -240,10 +261,20 @@ func (s *Surface) handle(ctx context.Context, conn contracts.Conn) {
 		s.closeWith(conn, string(wire.ReasonAlreadyAttached), connID, "a plugin is already attached")
 		return
 	}
-	defer s.release(connID)
+	released := false
+	defer func() {
+		if !released {
+			s.release(connID)
+		}
+	}()
 
 	hello, err := s.readHello(ctx, conn)
 	if err != nil {
+		// 🔴 Release the slot BEFORE the close: a plugin that sees its refused
+		// connection closed and dials again at once must find the slot free,
+		// never `already_attached` for a connection that is already gone.
+		s.release(connID)
+		released = true
 		var closeErr *closeReason
 		if errors.As(err, &closeErr) {
 			s.closeWith(conn, string(closeErr.reason), connID, closeErr.detail)
@@ -269,6 +300,8 @@ func (s *Surface) handle(ctx context.Context, conn contracts.Conn) {
 		s.prefetch = &asked
 	}
 	s.foldersAsked = hello.Capabilities != nil && hello.Capabilities.ConversationFolders
+	settingsAsked := hello.Capabilities != nil && hello.Capabilities.HarnessSettings != nil
+	s.instance = instanceOfHello(hello.Instance)
 	s.mu.Unlock()
 	// A new connection starts with no report: held until `ready`, as always.
 	s.resetStatus()
@@ -287,15 +320,37 @@ func (s *Surface) handle(ctx context.Context, conn contracts.Conn) {
 		slog.Bool("prefetchAsked", hello.Capabilities != nil && hello.Capabilities.PrefetchAttachments != nil),
 	)
 
-	features := s.features()
+	features := s.features(settingsAsked)
 	workspace := ""
 	if slices.Contains(features, wire.FeatureFiles) {
 		workspace = s.workspace
 	}
-	if err := sink.sendCompanionHello(ctx, s.version, features, workspace); err != nil {
+	// 🔴 The block is built into the hello at the moment it is sent, and the
+	// connection becomes the block's destination in the same step (#3433): a
+	// block that changes after this goes out as a frame right after the hello.
+	s.settingsSend.Lock()
+	var block *contracts.HarnessSettings
+	if settingsAsked {
+		s.mu.Lock()
+		block = s.settings.latest
+		s.mu.Unlock()
+	}
+	if err := sink.sendCompanionHello(ctx, s.version, features, workspace, block); err != nil {
+		s.settingsSend.Unlock()
 		s.closeWith(conn, string(wire.ReasonShuttingDown), connID, "could not answer hello")
 		return
 	}
+	if s.afterHelloSent != nil {
+		s.afterHelloSent()
+	}
+	if settingsAsked {
+		s.mu.Lock()
+		s.settings.sink, s.settings.sent = sink, block
+		s.mu.Unlock()
+	}
+	s.settingsSend.Unlock()
+	s.pushSettings(ctx)
+	s.instanceChanged()
 
 	// 🔴 NOT attached yet. `hello` says a plugin is connected; `ready` says its
 	// HARNESS can answer, and the two are seconds apart — a harness connects its
@@ -593,10 +648,13 @@ func (s *Surface) release(connID string) {
 	s.support = nil
 	s.prefetch = nil
 	s.foldersAsked = false
+	s.settings.sink, s.settings.sent = nil, nil
+	s.instance = instanceState{}
 	s.mu.Unlock()
 	s.manager.Detach(connID)
 	// The state is the connection's: a restarted plugin starts held (#3255).
 	s.resetStatus()
+	s.instanceChanged()
 }
 
 func (s *Surface) nextConnID() string {
@@ -609,6 +667,12 @@ func (s *Surface) nextConnID() string {
 func (s *Surface) closeWith(conn contracts.Conn, reason, connID, detail string) {
 	s.log.Info("closing the plugin connection",
 		slog.String("conn", connID), slog.String("reason", reason), slog.String("detail", detail))
+	if s.beforeClose != nil {
+		s.mu.Lock()
+		held := s.attached
+		s.mu.Unlock()
+		s.beforeClose(held)
+	}
 	_ = conn.Close(reason)
 }
 
@@ -682,7 +746,7 @@ func (f *frameSink) sendRaw(ctx context.Context, raw []byte) error {
 	return f.conn.Send(bounded, raw)
 }
 
-func (f *frameSink) sendCompanionHello(ctx context.Context, version string, features []string, workspace string) error {
+func (f *frameSink) sendCompanionHello(ctx context.Context, version string, features []string, workspace string, settings *contracts.HarnessSettings) error {
 	hello := map[string]any{
 		"v": wire.Version, "type": "hello", "companionVersion": version,
 		// 🔴 What this companion carries beyond every v1 companion: a plugin sends a
@@ -696,13 +760,17 @@ func (f *frameSink) sendCompanionHello(ctx context.Context, version string, feat
 	if workspace != "" {
 		hello["workspace"] = workspace
 	}
+	// Only to a plugin that declared the capability, and only once known (#3433).
+	if settings != nil {
+		hello["harnessSettings"] = settingsField(settings)
+	}
 	return f.send(ctx, hello)
 }
 
 // features is what this companion's hello advertises. 🔴 `tools` only when both
 // tool ops are served: a plugin that is told so offers the tools to its model,
 // and a call answered `unknown_op` would then fail a turn that need not have.
-func (s *Surface) features() []string {
+func (s *Surface) features(settingsAsked bool) []string {
 	features := []string{wire.FeatureQuestion, wire.FeatureRedelivery}
 	if s.calls[wire.OpToolsList] != nil && s.calls[wire.OpToolsCall] != nil {
 		features = append(features, wire.FeatureTools)
@@ -734,6 +802,12 @@ func (s *Surface) features() []string {
 	}
 	// `status.report` is the surface's own op, always served (#3255).
 	features = append(features, wire.FeatureStatusReport, wire.FeatureStatusDetail)
+	// 🔴 `harnessSettings` only to a plugin that declared the capability
+	// (#3433); `instance.report` is the surface's own op, always served (#3432).
+	if settingsAsked {
+		features = append(features, wire.FeatureHarnessSettings)
+	}
+	features = append(features, wire.FeatureInstanceReport)
 	return features
 }
 

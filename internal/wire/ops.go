@@ -51,6 +51,11 @@ const (
 // cannot, answer (#3255). Served by the surface itself.
 const OpStatusReport = "status.report"
 
+// OpInstanceReport is the plugin's report of its instance's sign-in state and
+// the harness settings in force (#3432), relayed unread on the connect facts.
+// Served by the surface itself.
+const OpInstanceReport = "instance.report"
+
 // The closed reasons a `status.report {ready: false}` carries (#3255): what is
 // wrong with the INSTANCE, never with one turn, and none names a harness.
 const (

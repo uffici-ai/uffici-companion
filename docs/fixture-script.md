@@ -56,6 +56,8 @@ closed request, so a script never relies on that.
 organization is what every connect and conversation ticket answers, and the host reports it
 once one has; absent, the organization is not known. The feature list (at most 32 entries
 of at most 64 characters) is what the host answers from the start; absent, the empty list.
+`agentId` is optional: the agent id a `setSettings` block is stamped with; absent, a fixed
+stand-in id. The block's organization is the script's, or a fixed stand-in when it names none.
 
 `logs` is optional: what the scripted host answers a logs ticket with. Absent,
 shipping is on with the harness at `warn`, the platform's default. `ci/wave1.json` raises
@@ -95,6 +97,8 @@ Keyed by a name the steps use; `id` is what travels the wire.
 | `interruptNextUpload` | The next upload's connection drops `afterBytes` into a PATCH, once — the bytes written so far kept, the answer lost. The companion must resume from the offset a `HEAD` reports |
 | `restartHarness` | Logs `restart the harness` and waits, `withinMs`, until a new harness process has had the open request redelivered. The run's outer driver restarts the harness on that line — `scripts/hermes-e2e.mjs` and the plugin's `dev/e2e.py` both do; a run with no driver fails the step |
 | `endHarnessSession` | Logs `end the harness session` with the conversation's wire id as `conversation`, then waits `withinMs` for the run's outer driver to end that conversation's session inside the real harness — both drivers run the plugin's `dev/end_session.py` in the harness's container, which ends Hermes's live rows for it in `state.db`. The step asserts nothing itself: the script's next ring must ack `fresh` and earn an opener. A run with no driver fails the step |
+| `setSettings` | The platform relays a harness settings block: `revision` and `settings` (an object). Stamped with the script's agent and organization and taken through the one parse every block takes — a refused block fails the run naming the step's index and the previous block stays. An accepted one reaches a plugin that declared the `harnessSettings` capability byte for byte, now or in its next hello; the companion never reads it |
+| `expectInstanceReport` | Waits, `withinMs`, for the LAST `instance report` line (one logged before the step counts) to carry the settings in force at `revision`, the key `key` in `state` (with `reason` when given) and, when given, `entry` — `{index, state, reason?}`, by the SAVED list's index. Not scoped to a request: the report is the instance's. A script whose `platformFeatures` do not name `instanceFacts` is refused at load, since no instance is ever sent to it |
 | `wait` | `ms` |
 
 🔴 **Every expectation is scoped to the CURRENT request** — the one the most
@@ -176,6 +180,13 @@ it signals therefore counts as well.
 Both first-conversation runs require all three sources, all three canaries, and both
 restart counts equal to the restarts the driver made.
 
+One `instance report` line, at `info`, each time the facts the companion hands the host
+for its next connect differ from the last it logged — only while the script's
+`platformFeatures` name `instanceFacts`: `ready`, `notReadyReason`, `signInState`,
+`settingsRevision`, `lastRefusedRevision` and `keys` — each key sorted as
+`name=state/reason`, a path list's entries as `[index:state/reason,…]`, joined by `;`. 🔴
+States, reasons and indexes only: never a value, a path or the model id.
+
 🔴 **Never any text.** The log is assembled from what the request state machine
 reports, and that interface carries ids and counts only — so putting transcript
 content in this log would take a new argument on it, which is a review rather
@@ -196,6 +207,8 @@ asserting less than its author believed:
 - an `expectMemory` naming an op that is not one of the four, which nothing could meet;
 - memory taken down in a conversation the script does not declare;
 - an `interruptNextUpload` after no bytes, which would resume nothing;
+- a `setSettings` with no `revision` or no `settings`;
+- an `expectInstanceReport` with no `key`, `state`, `revision` or `withinMs`, or in a script whose `platformFeatures` do not name `instanceFacts`;
 - a scripted result for a tool the script's `tools` do not list, or a tool listed twice;
 - cursors that do not strictly increase, which makes a delta range ambiguous;
 - **a script with no `ring` at all**, which could only ever prove the daemon starts.

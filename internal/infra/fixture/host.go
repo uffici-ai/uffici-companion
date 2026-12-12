@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/infra/logsim"
+	"github.com/uffici-ai/uffici-companion/internal/protocol"
 )
 
 // Host is a scripted AgentsHost.
@@ -54,6 +56,10 @@ type Host struct {
 	// platform is where the agent stands (#3420): the organization, the platform's
 	// feature list, the connect facts and the conversations' statuses.
 	platform factsState
+	// settings is the agent's harness settings block (#3433).
+	settings protocol.SettingsRelay
+	// logger is the run log (#3432); nil writes nothing.
+	logger *slog.Logger
 }
 
 // ToolCallRecord is one tool call that reached the host (#2349). The arguments
@@ -153,8 +159,8 @@ func (h *Host) OpenDoorbell(ctx context.Context, handlers contracts.Handlers) (c
 		}
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.open {
+		h.mu.Unlock()
 		return nil, fmt.Errorf("fixture: the doorbell is already open — one claim per host, as the gateway enforces one per key")
 	}
 	h.handlers = handlers
@@ -163,6 +169,12 @@ func (h *Host) OpenDoorbell(ctx context.Context, handlers contracts.Handlers) (c
 	h.platform.connects = append(h.platform.connects, ConnectRecord{
 		Facts: h.platform.connectFacts, OrganizationID: h.answerTicket(),
 	})
+	h.mu.Unlock()
+	// A connection carries the latest block, as the doorbell's hello does: one
+	// set while no doorbell was open is delivered now, the same one again is not.
+	if block, known := h.settings.Latest(); known && h.settings.Deliver(block) && handlers.OnHarnessSettings != nil {
+		handlers.OnHarnessSettings(block)
+	}
 	return &claim{host: h}, nil
 }
 

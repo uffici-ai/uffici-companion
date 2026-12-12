@@ -38,6 +38,26 @@ type Hello struct {
 	// PlatformFeatures is the gateway's feature list (#3420); absent from an
 	// older gateway, which the companion reads as an empty list.
 	PlatformFeatures []string `json:"platformFeatures,omitempty"`
+	// HarnessSettings is the agent's harness settings block (#3433), present
+	// from a gateway that relays them; the companion relays it unread.
+	HarnessSettings *HarnessSettings `json:"harnessSettings,omitempty"`
+}
+
+// HarnessSettings is the platform's harness settings block (#3433): the agent
+// and organization it belongs to, its revision and the settings object, which
+// the companion never reads — 🔴 never logged, never written to disk.
+type HarnessSettings struct {
+	AgentID        string          `json:"agentId"`
+	OrganizationID string          `json:"organizationId"`
+	Revision       int             `json:"revision"`
+	Settings       json.RawMessage `json:"settings"`
+}
+
+// Settings is the `settings` doorbell frame (#3433): the block changed while
+// the doorbell was open.
+type Settings struct {
+	Envelope
+	HarnessSettings
 }
 
 // HelloLimits are the bounds the gateway enforces on this connection's posts.
@@ -121,6 +141,7 @@ const (
 	FrameCancel     = "cancel"
 	FrameRelease    = "release"
 	FrameDisconnect = "disconnect"
+	FrameSettings   = "settings"
 )
 
 // ── Tickets ─────────────────────────────────────────────────────────────────
@@ -136,6 +157,24 @@ type ConnectTicketRequest struct {
 	// the machine's kind, for the General tab — never authority.
 	Plugin *PluginFacts `json:"plugin,omitempty"`
 	Host   *HostFacts   `json:"host,omitempty"`
+	// Instance is the dedicated instance's facts (#3432), sent only to a
+	// platform whose features name `instanceFacts`.
+	Instance *InstanceFacts `json:"instance,omitempty"`
+}
+
+// InstanceFacts is what the companion knows of its instance (#3432): readiness
+// from the plugin's status, sign-in and the settings in force from its last
+// `instance.report`, the model and the adapter's version from its hello.
+// 🔴 States, reasons and indexes only — never a path, an account or a token.
+type InstanceFacts struct {
+	Ready          *bool  `json:"ready,omitempty"`
+	NotReadyReason string `json:"notReadyReason,omitempty"`
+	SignInState    string `json:"signInState,omitempty"`
+	// SettingsInForce is the plugin's report, already schema-checked on the
+	// local wire, relayed as it came.
+	SettingsInForce json.RawMessage `json:"settingsInForce,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	AdapterVersion  string          `json:"adapterVersion"`
 }
 
 // PluginFacts is the attached plugin's self-description, from its hello (#2236).

@@ -1,0 +1,28 @@
+{
+	"type": "hello",
+	"v": 1,
+	"connectionId": "7c5e3a1b-9d8f-4b6a-8c2e-1f0d9e8c7b6a",
+	"heartbeatSeconds": 30,
+	"limits": {
+		"postsPerMinute": 120,
+		"maxPostBytes": 409600
+	},
+	"platformFeatures": [
+		"recallTrigger",
+		"instanceFacts"
+	],
+	"harnessSettings": {
+		"agentId": "e2a7f46c-aa42-48ec-ae37-a63815f4a700",
+		"organizationId": "c0ffee00-1d2e-4f3a-8b4c-5d6e7f8a9b0c",
+		"revision": 3,
+		"settings": {
+			"model": "gpt-6.2-sol",
+			"reasoningEffort": "low",
+			"tools.webSearch": "uffici",
+			"sandbox.network": "off",
+			"sandbox.extraReadFolders": [],
+			"sandbox.extraWriteFolders": [],
+			"approvals": "never"
+		}
+	}
+}

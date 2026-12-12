@@ -47,6 +47,11 @@
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
+    "agentId": {
+      "description": "The agent id a `setSettings` block is stamped with (#3433). Absent: a fixed stand-in id.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
     "platformFeatures": {
       "description": "The platform's feature list the scripted host answers from the start (#3420). Absent: the empty list.",
       "type": "array",
@@ -216,6 +221,8 @@
             "expectMemory",
             "interruptNextUpload",
             "expectUpload",
+            "setSettings",
+            "expectInstanceReport",
             "wait"
           ]
         },
@@ -254,6 +261,36 @@
           "type": "integer",
           "minimum": 1,
           "description": "interruptNextUpload (#2679): the next upload's connection drops after this many bytes of a PATCH, once; the companion must resume from the server's offset."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "setSettings (#3433): the block's revision. expectInstanceReport (#3432): the revision the settings in force must carry."
+        },
+        "settings": {
+          "type": "object",
+          "description": "setSettings (#3433): the settings object, relayed byte for byte to the plugin and never read by the companion."
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "expectInstanceReport (#3432): the settings key whose state is asserted."
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "description": "expectInstanceReport (#3432): the key's state in the last instance report."
+        },
+        "entry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index", "state"],
+          "description": "expectInstanceReport (#3432): one path-list entry, by its index in the SAVED list.",
+          "properties": {
+            "index": { "type": "integer", "minimum": 0 },
+            "state": { "type": "string", "minLength": 1 },
+            "reason": { "type": "string", "minLength": 1 }
+          }
         },
         "afterFirstPost": { "type": "boolean" },
         "afterMs": { "type": "integer", "minimum": 0 },

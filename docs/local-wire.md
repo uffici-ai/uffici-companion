@@ -41,7 +41,7 @@ formatted, and a decoder error names a schema location, never a value.
 
 ## The frames
 
-Ten types. Every frame carries `v` (the protocol version, `1`) and `type`.
+Twelve types. Every frame carries `v` (the protocol version, `1`) and `type`.
 
 ### `hello` — both directions, two shapes
 
@@ -98,6 +98,21 @@ transfer of a request inside its conversation's folder (see
 nothing and gets nothing; an unknown capability, and an unknown top-level key, is
 ignored and dropped, never a reason to refuse the hello — the plugin sends its
 hello before it has seen the companion's, so it cannot gate one on the other.
+`harnessSettings: {}` asks the companion to relay the agent's harness settings —
+the block a person saved for the agent in Uffici — in its hello and as
+[`settings`](#settings--companion--plugin) frames; a plugin without it is
+sent neither.
+
+`instance`, optional and gated on nothing, is the instance's facts as the plugin
+knows them, sent on every hello: `model`, the model id the instance runs
+(at most 64 characters matching `^[A-Za-z0-9._:-]+$`, left out when the plugin
+cannot name one), and `adapterVersion`, the harness adapter's version (at most 32
+characters matching `^[0-9A-Za-z.+-]+$`). The companion relays both unread on its
+connect facts to the agent's page, only when the platform announced
+`instanceFacts`; any other key inside `instance` is dropped, never a reason to
+refuse the hello, and a value outside its bounds is dropped downstream. Never the
+account, its plan or workspace, the organization, an address or the kind of
+sign-in.
 
 **Companion → plugin**: `companionVersion`, and once known, `agentSlug` and
 `orgSlug`. `features`, optional, lists what this companion can carry beyond what
@@ -114,8 +129,20 @@ plugin's `conversationFolders` capability and serves [`files.folder`](#filesfold
 every `localPath` is then relative to the request's conversation's folder instead.
 A plugin that does not see it never sends `files.folder` and relies on no
 per-conversation resolution. `statusReport` means the plugin may call
-[`status.report`](#statusreport). An absent list means none, and a plugin ignores
+[`status.report`](#statusreport). `harnessSettings`, announced only to a plugin
+that declared the capability of that name, means the companion relays the agent's
+harness settings; `instanceReport` means the plugin may call
+[`instance.report`](#instancereport). An absent list means none, and a plugin ignores
 a name it does not know.
+
+`harnessSettings`, sent only to a plugin that declared the capability and only once
+the companion knows a block, is the latest harness settings Uffici saved for the
+agent, built at the moment this hello is sent: `agentId` and `organizationId` (opaque
+ids, relayed as they came), `revision` (an integer, a higher one replacing a lower
+one) and `settings` (a JSON object holding every key the agent's kind declares, `{}`
+for a kind with none). The companion checks only that `settings` is an object, the
+ids are non-empty and the block is at most 16 KiB; it never reads a key of it, never
+validates it and never writes it to disk or a log line. The plugin validates it.
 
 ### `ready` — plugin → companion
 
@@ -249,6 +276,16 @@ the card moved to another lane's agent), `archived` (the card was archived) or
 
 - The plugin may discard whatever it holds for that conversation — a harness session above all. The next arrival in the lane rings with `resetSession: true` anyway, so a release that never arrives costs memory, never correctness.
 - 🔴 It withdraws NO request: an open one was cancelled by its own `cancel` first. A `release` is never answered.
+- Additive: a plugin that predates it ignores an unknown frame type, as every reader must.
+
+### `settings` — companion → plugin
+
+The agent's harness settings changed: `agentId`, `organizationId`, `revision`
+and `settings`, the same four fields as the hello's `harnessSettings`, relayed unread.
+
+- Sent only to a plugin whose hello declared `capabilities.harnessSettings`, after the companion's hello, for every block whose revision or organization differs from the last one the companion had — the same block delivered again after a reconnect to Uffici sends nothing.
+- A block that changed after the companion's hello was built follows that hello at once, so none is lost between the two; a plugin that attaches later receives the latest block in its hello.
+- 🔴 Never answered. A failed send is logged with the frame type only and never retried: the next hello carries the block.
 - Additive: a plugin that predates it ignores an unknown frame type, as every reader must.
 
 ### `call` — plugin → companion
@@ -422,6 +459,34 @@ with the code, `info` `plugin ready again` on the return. The `ready` frame,
 when no report was made, counts as `{ready: true}`.
 
 Sent only to a companion whose `hello` lists the `statusReport` feature.
+
+#### `instance.report`
+
+`{signInState, settingsInForce?}` → `{}`: the instance's sign-in state —
+`unknown` (until its first session opens, and again after a sign-in completes),
+`signed_in` or `not_signed_in` — and the harness settings in force, which the
+companion relays unread on its connect facts to the agent's page. Sent once after
+`ready` or the first `status.report`, and again whenever either differs from what
+was last sent; it carries no `requestId`. `settingsInForce` is `{revision,
+openAnswers?, lastRefused?, keys}`:
+
+- `revision` — the revision of the block in force;
+- `openAnswers` — 0–64, the answers the plugin waits for before a restart, present only while a key is `waiting`;
+- `lastRefused` — `{revision, reason: "stale_revision"}`, the last block refused because its revision was lower than the last applied;
+- `keys` — at most 16, each key matching `^[a-z][A-Za-z0-9.]{0,63}$`, each `{state, reason?, value?, entries?}`: `state` one of `in_force`, `waiting` (a restart is pending), `refused` and `unknown_key`; `reason`, exactly on a `refused` key, one of `invalid`, `not_offered`, `no_effect`, `entry_refused`, `companion_outdated`; `value`, an `enum` key's value in force (at most 64 characters matching `^[A-Za-z0-9._:-]+$`), never on `waiting` or `unknown_key`; `entries`, a path-list key's, at most 8 `{index, state, reason?}` by the saved list's index, `state` `in_force` or `refused`, a refused entry's `reason` one of `missing`, `not_a_folder`, `denied_root`, `nested`, `moved`.
+
+🔴 NEVER a path, a digest of a path, a URL or free text — the schema closes every
+object, so a report carrying one is answered `malformed_payload`. Never the account,
+its plan or workspace, the organization, an address, the kind of sign-in, or a key's
+last characters. The companion keeps the last report per connection, cleared when
+the plugin disconnects, and a change reconnects its doorbell once at the next
+heartbeat, carrying the facts as they are then. A report differing only in
+`settingsInForce.openAnswers` is not a change: the count moves with every answer
+while a restart is pending, so it reaches the platform with the next reconnect
+made for any other reason. `openAnswers` is the one field of `settingsInForce`
+the companion looks at, and only to leave it out of that comparison.
+
+Sent only to a companion whose `hello` lists the `instanceReport` feature.
 
 ### `result` — companion → plugin
 

@@ -67,6 +67,12 @@ type Subject struct {
 	// AwaitConnected returns once an open doorbell has connected (its connect
 	// ticket answered); nil for a subject whose open is already connected.
 	AwaitConnected func() error
+	// SetHarnessSettings makes the platform relay a harness settings block
+	// (#3433) with the subject's agent id and current organization — the
+	// stand-ins' own method, the gateway double's frame. Its error is not part
+	// of the contract (only a stand-in can answer one); what is, is what the
+	// host delivers and keeps.
+	SetHarnessSettings func(revision int, settings json.RawMessage) error
 }
 
 // Factory builds a Subject seeded with the standard transcript below.
@@ -437,6 +443,7 @@ func Run(t *testing.T, name string, factory Factory) {
 		})
 
 		runPlatformFacts(t, factory)
+		runHarnessSettings(t, factory)
 
 		t.Run("a logs ticket answers the policy and a push is taken whole", func(t *testing.T) {
 			subject := factory(t)

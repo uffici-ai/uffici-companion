@@ -107,6 +107,10 @@ type Host struct {
 	backoff   *backoff
 	// facts is what the gateway told this host about where it stands (#3420).
 	facts *platformFacts
+	// settings is the agent's harness settings block (#3433): the latest
+	// accepted, what was last delivered, and the last refusal's size — in
+	// memory only, for the process's life.
+	settings protocol.SettingsRelay
 
 	mu        sync.Mutex
 	open      bool

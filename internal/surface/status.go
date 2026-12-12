@@ -145,6 +145,8 @@ func (s *Surface) applyStatus(connID string, change func(*connStatus)) bool {
 		return released
 	}
 	s.writeStatusFile(after)
+	// Readiness is one of the instance's facts (#3432).
+	s.instanceChanged()
 	switch {
 	case after.Reported && !after.Ready:
 		attrs := []any{slog.String("conn", connID), slog.String("reason", after.Reason)}

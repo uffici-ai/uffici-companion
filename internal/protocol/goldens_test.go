@@ -22,6 +22,8 @@ func newFor(t *testing.T, schema string) any {
 		return &Cancel{}
 	case "release":
 		return &Release{}
+	case "settings":
+		return &Settings{}
 	case "close-request":
 		return &CloseRequest{}
 	case "close-response":

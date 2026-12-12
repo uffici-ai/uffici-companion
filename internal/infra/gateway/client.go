@@ -119,7 +119,7 @@ func (c *client) call(ctx context.Context, method, path string, query url.Values
 
 // mintConnect mints a connection ticket — seconds-lived and single-use, so one
 // per dial.
-func (c *client) mintConnect(ctx context.Context, harness protocol.HarnessFacts, version string, plugin *protocol.PluginFacts, host *protocol.HostFacts) (string, error) {
+func (c *client) mintConnect(ctx context.Context, harness protocol.HarnessFacts, version string, plugin *protocol.PluginFacts, host *protocol.HostFacts, instance *protocol.InstanceFacts) (string, error) {
 	var answer protocol.ConnectTicketResponse
 	err := c.call(ctx, http.MethodPost, "/v1/tickets/connect", nil, c.key, protocol.ConnectTicketRequest{
 		InstanceID: c.instanceID,
@@ -127,6 +127,7 @@ func (c *client) mintConnect(ctx context.Context, harness protocol.HarnessFacts,
 		Harness:    harness,
 		Plugin:     plugin,
 		Host:       host,
+		Instance:   instance,
 	}, &answer)
 	if err != nil {
 		return "", err
