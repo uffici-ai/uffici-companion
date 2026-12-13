@@ -1,0 +1,26 @@
+{
+	"$id": "https://uffici.ai/schemas/agents/v1/refresh.schema.json",
+	"title": "refresh",
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"type": "object",
+	"properties": {
+		"type": {
+			"type": "string",
+			"const": "refresh"
+		},
+		"v": {
+			"type": "number",
+			"const": 1
+		},
+		"refreshId": {
+			"type": "integer",
+			"exclusiveMinimum": 0,
+			"maximum": 9007199254740991
+		}
+	},
+	"required": [
+		"type",
+		"v",
+		"refreshId"
+	]
+}

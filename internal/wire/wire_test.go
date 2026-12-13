@@ -386,9 +386,9 @@ func TestCloseReasonsAndFrameTypesAreTheClosedVocabularies(t *testing.T) {
 	}
 	// Ten since #2028's call/result tunnel: generic control-plane operations
 	// ride one frame pair instead of a frame each; eleven since #2356's release;
-	// twelve since #3433's settings.
-	if len(FrameTypes()) != 12 {
-		t.Fatalf("%d frame types — the wire has twelve", len(FrameTypes()))
+	// twelve since #3433's settings; thirteen since #3606's refresh.
+	if len(FrameTypes()) != 13 {
+		t.Fatalf("%d frame types — the wire has thirteen", len(FrameTypes()))
 	}
 	seen := map[string]bool{}
 	for _, reason := range CloseReasons() {

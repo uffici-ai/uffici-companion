@@ -121,6 +121,11 @@ type instanceState struct {
 	// models is the report's catalog as the plugin sent it (#3605), compacted;
 	// relayed, never read.
 	models json.RawMessage
+	// catalogRefresh is the report's `{answered}` (#3606), compacted; relayed,
+	// never read. Non-nil is also what says the plugin answers `refresh` frames.
+	catalogRefresh json.RawMessage
+	// sink is this connection's, from its hello on — where a `refresh` goes.
+	sink *frameSink
 }
 
 // instanceOfHello keeps the hello's facts that are inside their bounds; any
@@ -155,6 +160,7 @@ func (s *Surface) InstanceFacts() *contracts.InstanceFacts {
 	facts := &contracts.InstanceFacts{
 		SignInState: state.signInState, SettingsInForce: bytes.Clone(state.settingsInForce),
 		Model: state.model, AdapterVersion: state.adapterVersion, Models: bytes.Clone(state.models),
+		CatalogRefresh: bytes.Clone(state.catalogRefresh),
 	}
 	if status := s.status.current; status.Reported {
 		ready := status.Ready
@@ -179,6 +185,7 @@ type instanceReportRequest struct {
 	SignInState     string          `json:"signInState"`
 	SettingsInForce json.RawMessage `json:"settingsInForce,omitempty"`
 	Models          json.RawMessage `json:"models,omitempty"`
+	CatalogRefresh  json.RawMessage `json:"catalogRefresh,omitempty"`
 }
 
 // serveInstanceReport answers `instance.report` (#3432). Inline, in frame
@@ -195,15 +202,40 @@ func (s *Surface) serveInstanceReport(payload json.RawMessage) (json.RawMessage,
 	s.mu.Lock()
 	changed := s.instance.signInState != report.SignInState ||
 		!bytes.Equal(s.instance.settingsInForce, compactJSON(report.SettingsInForce)) ||
-		!bytes.Equal(s.instance.models, compactJSON(report.Models))
+		!bytes.Equal(s.instance.models, compactJSON(report.Models)) ||
+		!bytes.Equal(s.instance.catalogRefresh, compactJSON(report.CatalogRefresh))
 	s.instance.signInState = report.SignInState
 	s.instance.settingsInForce = compactJSON(report.SettingsInForce)
 	s.instance.models = compactJSON(report.Models)
+	s.instance.catalogRefresh = compactJSON(report.CatalogRefresh)
 	s.mu.Unlock()
 	if changed {
 		s.instanceChanged()
 	}
 	return json.RawMessage("{}"), nil
+}
+
+// SendRefresh relays a person's ask that the machine read its model catalog
+// again (#3606) — wired from the host's OnCatalogRefresh. Only to the connected
+// plugin whose last `instance.report` carried `catalogRefresh`; with none, the
+// ask is dropped, never queued: the platform's own wait says no answer came.
+// Never blocks the host's goroutine, and a failed send is logged by type only.
+// 🔴 Relayed unread: the companion never reads the catalog.
+func (s *Surface) SendRefresh(refreshID int64) {
+	s.mu.Lock()
+	sink, answers := s.instance.sink, s.instance.catalogRefresh != nil
+	s.mu.Unlock()
+	if sink == nil || !answers {
+		s.log.Info("a catalog refresh was dropped: no plugin answers it", slog.Int64("refreshId", refreshID))
+		return
+	}
+	frame := wire.Refresh{Envelope: wire.Envelope{V: wire.Version, Type: "refresh"}, RefreshID: refreshID}
+	go func() {
+		if err := sink.send(context.Background(), frame); err != nil {
+			s.log.Warn("sending a frame to the plugin failed",
+				slog.String("event", "surface.frame_send_failed"), slog.String("frame", "refresh"))
+		}
+	}()
 }
 
 // compactJSON is the report's object without insignificant whitespace, so an

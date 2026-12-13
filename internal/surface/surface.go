@@ -302,6 +302,7 @@ func (s *Surface) handle(ctx context.Context, conn contracts.Conn) {
 	s.foldersAsked = hello.Capabilities != nil && hello.Capabilities.ConversationFolders
 	settingsAsked := hello.Capabilities != nil && hello.Capabilities.HarnessSettings != nil
 	s.instance = instanceOfHello(hello.Instance)
+	s.instance.sink = sink
 	s.mu.Unlock()
 	// A new connection starts with no report: held until `ready`, as always.
 	s.resetStatus()
@@ -813,7 +814,8 @@ func (s *Surface) features(settingsAsked bool) []string {
 	if settingsAsked {
 		features = append(features, wire.FeatureHarnessSettings)
 	}
-	features = append(features, wire.FeatureInstanceReport, wire.FeatureInstanceModels)
+	// `catalogRefresh` only beside `instanceModels` (#3606): both are relays.
+	features = append(features, wire.FeatureInstanceReport, wire.FeatureInstanceModels, wire.FeatureCatalogRefresh)
 	return features
 }
 

@@ -600,6 +600,9 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 		// The agent's harness settings, relayed to the plugin unread (#3433) —
 		// the OnRelease pattern.
 		OnHarnessSettings: wire.SetHarnessSettings,
+		// A person's ask to read the model catalog again, relayed unread to a
+		// plugin that answers it (#3606); none attached, it is dropped.
+		OnCatalogRefresh: wire.SendRefresh,
 		// A feature list naming `instanceFacts` for the first time makes the
 		// facts sendable (#3432): the host reconnects once to carry them.
 		OnPlatformFeatures: func([]string) { pushInstanceFacts(host, served.Load()) },

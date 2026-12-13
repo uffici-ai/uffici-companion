@@ -216,6 +216,7 @@ func TestEveryStructMatchesItsSchema(t *testing.T) {
 		"read-response":                ReadResponse{},
 		"release":                      Release{},
 		"settings":                     Settings{},
+		"refresh":                      Refresh{},
 		"release-response":             ReleaseResponse{},
 		"ring":                         Ring{},
 		"ticket-response":              TicketResponse{},

@@ -268,6 +268,11 @@ type Handlers struct {
 	// delivered, across connections: a reconnect that brings the same block
 	// delivers nothing. 🔴 The block is never read, logged or written to disk.
 	OnHarnessSettings func(HarnessSettings)
+	// OnCatalogRefresh hands on a person's ask that the machine read its
+	// harness's model catalog again (#3606): the ask's id, once per `refresh`
+	// frame, never deduplicated and never replayed by a reconnect. Optional: a
+	// nil handler drops it. The id is the only thing ever logged of it.
+	OnCatalogRefresh func(refreshID int64)
 	// OnPlatformFeatures says the platform's feature list changed on the open
 	// doorbell (#3432) — the list as PlatformFeatures now answers it. Optional:
 	// a nil handler drops it. The companion re-reads what it sets through
@@ -489,6 +494,9 @@ type InstanceFacts struct {
 	// already checked against the local wire's schema; nil when it sent none.
 	// 🔴 Relayed, never read: the companion learns nothing about models.
 	Models json.RawMessage
+	// CatalogRefresh is the report's `{answered}` as the plugin sent it
+	// (#3606), nil when it sent none. 🔴 Relayed, never read.
+	CatalogRefresh json.RawMessage
 }
 
 // Equal reports whether two facts say the same thing — what decides that a
@@ -501,7 +509,8 @@ func (f *InstanceFacts) Equal(other *InstanceFacts) bool {
 		(f.Ready != nil && other.Ready != nil && *f.Ready == *other.Ready)
 	return sameReady && f.NotReadyReason == other.NotReadyReason && f.SignInState == other.SignInState &&
 		bytes.Equal(f.SettingsInForce, other.SettingsInForce) && f.Model == other.Model &&
-		f.AdapterVersion == other.AdapterVersion && bytes.Equal(f.Models, other.Models)
+		f.AdapterVersion == other.AdapterVersion && bytes.Equal(f.Models, other.Models) &&
+		bytes.Equal(f.CatalogRefresh, other.CatalogRefresh)
 }
 
 // ClassifiedError is a host failure with decision 32's two halves: a class for

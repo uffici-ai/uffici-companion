@@ -36,6 +36,11 @@
       "note": "The plugin applied revision 2 and refused the folder that does not exist (#3432)."
     },
     {
+      "step": "refreshCatalog",
+      "refreshId": 4,
+      "note": "A person asks the machine to read its model catalog again (#3606); the plugin's report carried catalogRefresh, so it is relayed."
+    },
+    {
       "step": "ring",
       "conversation": "settings",
       "reason": "mentioned",

@@ -116,6 +116,10 @@ type connected struct{}
 // when it differs from the last this host delivered.
 type settingsBlock contracts.HarnessSettings
 
+// catalogRefresh is an accepted `refresh` frame's id (#3606), handed on to
+// OnCatalogRefresh unread.
+type catalogRefresh int64
+
 // featuresChanged says the platform's feature list changed (#3432).
 type featuresChanged struct{}
 
@@ -130,7 +134,7 @@ func (d *doorbell) dispatch(ctx context.Context, finished chan<- struct{}) {
 		// 🔴 Never held behind the steps before the first ring: neither is a
 		// delivery, and a plugin may need its settings to pass them (#3433).
 		switch frame.(type) {
-		case settingsBlock, featuresChanged:
+		case settingsBlock, featuresChanged, catalogRefresh:
 			d.handle(frame)
 			continue
 		}
@@ -186,6 +190,10 @@ func (d *doorbell) handle(frame any) {
 		if d.host.settings.Deliver(block) && d.handlers.OnHarnessSettings != nil {
 			d.handlers.OnHarnessSettings(block)
 		}
+	case catalogRefresh:
+		if d.handlers.OnCatalogRefresh != nil {
+			d.handlers.OnCatalogRefresh(int64(value))
+		}
 	case featuresChanged:
 		if d.handlers.OnPlatformFeatures != nil {
 			features, _ := d.host.facts.platformFeatures()
@@ -205,6 +213,20 @@ func (d *doorbell) acceptSettings(ctx context.Context, raw json.RawMessage) bool
 		return true
 	}
 	return d.enqueue(ctx, settingsBlock(block))
+}
+
+// acceptRefresh checks one `refresh` frame against the protocol's schema and
+// queues its id for the handlers (#3606); a refused frame is one warn line
+// carrying its size alone, as a refused settings block is. 🔴 Never the frame.
+func (d *doorbell) acceptRefresh(ctx context.Context, raw json.RawMessage) bool {
+	var frame protocol.Refresh
+	if protocol.Validate("refresh", raw) != nil || json.Unmarshal(raw, &frame) != nil {
+		d.host.log.Warn("a catalog refresh was refused",
+			slog.String("event", "catalog_refresh.refused"), slog.Int("bytes", len(raw)))
+		return true
+	}
+	d.host.log.Info("a catalog refresh arrived", slog.Int64("refreshId", frame.RefreshID))
+	return d.enqueue(ctx, catalogRefresh(frame.RefreshID))
 }
 
 // connectOnce is one connection's whole life, and why it ended.
@@ -409,6 +431,12 @@ func (d *doorbell) connectOnce(ctx context.Context, policy *backoff) (endKind, t
 				// The block changed while the doorbell was open (#3433): the frame
 				// IS the block, beside its envelope.
 				if !d.acceptSettings(ctx, raw) {
+					return endTransient, 0, DisconnectConnectionLost
+				}
+			case protocol.FrameRefresh:
+				// A person asked the machine to read its model catalog again
+				// (#3606): the id is relayed, never answered here.
+				if !d.acceptRefresh(ctx, raw) {
 					return endTransient, 0, DisconnectConnectionLost
 				}
 			case protocol.FrameDisconnect:

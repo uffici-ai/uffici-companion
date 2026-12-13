@@ -438,6 +438,8 @@ func (r *Runner) play(ctx context.Context, index int, step fixture.Step) string 
 	case "setSettings":
 		// 🔴 The refusal names no value: the error is the parse's own sentence.
 		return errorText(r.host.SetHarnessSettings(*step.Revision, step.Settings))
+	case "refreshCatalog":
+		return errorText(r.host.SendCatalogRefresh(step.RefreshID))
 	case "expectInstanceReport":
 		return r.expectInstanceReport(ctx, step)
 	case "awaitApproval":

@@ -547,39 +547,63 @@ func (d *Double) live() (*session, error) {
 	return nil, ErrNoDoorbell
 }
 
-// Ring sends a ring on the live doorbell and records the request.
+// inProtocol is the frame the double sends, refused — named, never written — when
+// it is outside the protocol it pins (#3615): the double SPEAKS the protocol as it
+// refuses what the gateway refuses, so a test cannot drive a companion off it.
+func inProtocol(frame string, value any) ([]byte, error) {
+	raw := mustJSON(value)
+	if err := protocol.Validate(frame, raw); err != nil {
+		return nil, fmt.Errorf("gatewaytest: the %s a test asked for is outside the protocol: %w", frame, err)
+	}
+	return raw, nil
+}
+
+// Ring sends a ring on the live doorbell and records the request. A ring outside
+// the protocol is refused and nothing is written (#3615).
 func (d *Double) Ring(ring protocol.Ring) error {
 	s, err := d.live()
 	if err != nil {
 		return err
 	}
 	ring.Envelope = protocol.Envelope{Type: protocol.FrameRing, V: 1}
+	raw, err := inProtocol("ring", ring)
+	if err != nil {
+		return err
+	}
 	d.mu.Lock()
 	d.requests[ring.RequestID] = ringed{conversationID: ring.ConversationID, through: ring.Through}
 	d.mu.Unlock()
-	return s.conn.Write(context.Background(), websocket.MessageText, mustJSON(ring))
+	return s.conn.Write(context.Background(), websocket.MessageText, raw)
 }
 
-// Cancel sends a cancel on the live doorbell.
+// Cancel sends a cancel on the live doorbell; one outside the protocol is refused (#3615).
 func (d *Double) Cancel(requestID, reason string) error {
 	s, err := d.live()
 	if err != nil {
 		return err
 	}
-	return s.conn.Write(context.Background(), websocket.MessageText, mustJSON(protocol.Cancel{
+	raw, err := inProtocol("cancel", protocol.Cancel{
 		Envelope: protocol.Envelope{Type: protocol.FrameCancel, V: 1}, RequestID: requestID, Reason: reason,
-	}))
+	})
+	if err != nil {
+		return err
+	}
+	return s.conn.Write(context.Background(), websocket.MessageText, raw)
 }
 
-// Release sends a release on the live doorbell (#2356).
+// Release sends a release on the live doorbell (#2356); one outside the protocol is refused (#3615).
 func (d *Double) Release(conversationID, reason string) error {
 	s, err := d.live()
 	if err != nil {
 		return err
 	}
-	return s.conn.Write(context.Background(), websocket.MessageText, mustJSON(protocol.Release{
+	raw, err := inProtocol("release", protocol.Release{
 		Envelope: protocol.Envelope{Type: protocol.FrameRelease, V: 1}, ConversationID: conversationID, Reason: reason,
-	}))
+	})
+	if err != nil {
+		return err
+	}
+	return s.conn.Write(context.Background(), websocket.MessageText, raw)
 }
 
 // Disconnect sends a disconnect frame and closes the live socket with code.

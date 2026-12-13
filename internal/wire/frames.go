@@ -105,7 +105,7 @@ func CloseReasons() []CloseReason {
 
 // FrameTypes lists every frame `type` value.
 func FrameTypes() []string {
-	return []string{"hello", "ready", "brief", "ack", "opener", "post", "done", "cancel", "release", "call", "result", "settings"}
+	return []string{"hello", "ready", "brief", "ack", "opener", "post", "done", "cancel", "release", "call", "result", "settings", "refresh"}
 }
 
 // CallErrorClass is a `result` error's class: transport concerns only, a closed
@@ -321,6 +321,13 @@ type Settings struct {
 	Settings       json.RawMessage `json:"settings"`
 }
 
+// Refresh asks the plugin to read its harness's model catalog again (#3606)
+// and answer with an `instance.report` carrying the id. Never answered.
+type Refresh struct {
+	Envelope
+	RefreshID int64 `json:"refreshId"`
+}
+
 // FeatureHarnessSettings says the companion relays the agent's harness
 // settings (#3433). Announced only to a plugin whose hello declared the
 // capability of the same name.
@@ -333,6 +340,12 @@ const FeatureInstanceReport = "instanceReport"
 // harness's model catalog (#3605). Announced only beside FeatureInstanceReport;
 // a companion without it refuses the field, so a plugin never sends it there.
 const FeatureInstanceModels = "instanceModels"
+
+// FeatureCatalogRefresh says the companion relays a `refresh` frame each time
+// Uffici asks the machine to read its model catalog again, and that an
+// `instance.report` may carry `catalogRefresh` (#3606). Announced only beside
+// FeatureInstanceModels.
+const FeatureCatalogRefresh = "catalogRefresh"
 
 // FeatureQuestion says a post may carry a question (#2232).
 const FeatureQuestion = "question"

@@ -73,6 +73,11 @@ type Subject struct {
 	// of the contract (only a stand-in can answer one); what is, is what the
 	// host delivers and keeps.
 	SetHarnessSettings func(revision int, settings json.RawMessage) error
+	// SendCatalogRefresh makes the platform ask the machine to read its model
+	// catalog again (#3606) — the stand-ins' own method, the gateway double's
+	// `refresh` frame. Its error is not part of the contract; what the host
+	// hands on is.
+	SendCatalogRefresh func(refreshID int64) error
 	// Approvals are the stand-in's approval doors (#3416): a person's answer, an
 	// expiry, a scripted refusal.
 	Approvals ApprovalControls
@@ -90,23 +95,23 @@ type Factory func(t *testing.T) Subject
 // including one that ignores `self` and one that ignores the range.
 func SeedEntries() []contracts.Entry {
 	return []contracts.Entry{
-		{ID: "e1", Cursor: "c0001", Kind: "message", Text: "first",
+		{ID: "101", Cursor: "0001", Kind: "message", Text: "first",
 			Author: contracts.Author{Type: "member", ID: "m1", Label: "Ana"}},
-		{ID: "e2", Cursor: "c0002", Kind: "message", Text: "mine",
+		{ID: "102", Cursor: "0002", Kind: "message", Text: "mine",
 			Author: contracts.Author{Type: "agent", ID: "a1", Label: "Smith", Handle: "@smith", Self: true}},
-		{ID: "e3", Cursor: "c0003", Kind: "message", Text: "from a colleague",
+		{ID: "103", Cursor: "0003", Kind: "message", Text: "from a colleague",
 			Author: contracts.Author{Type: "agent", ID: "a2", Label: "Archer", Handle: "@archer"}},
-		{ID: "e4", Cursor: "c0004", Kind: "message", Text: "@smith please look",
+		{ID: "104", Cursor: "0004", Kind: "message", Text: "@smith please look",
 			Author: contracts.Author{Type: "member", ID: "m1", Label: "Ana"}},
 	}
 }
 
 // SeedOffset is the committed offset every implementation starts from: after
 // the first entry, so a delta has something to span.
-const SeedOffset = "c0001"
+const SeedOffset = "0001"
 
 // SeedThrough is the through cursor of the standard request.
-const SeedThrough = "c0004"
+const SeedThrough = "0004"
 
 // Run executes the contract suite against one implementation.
 func Run(t *testing.T, name string, factory Factory) {
@@ -122,11 +127,11 @@ func Run(t *testing.T, name string, factory Factory) {
 			if bounded {
 				t.Fatal("reported bounding: the platform bounds, a host serves what it was given")
 			}
-			if got := ids(entries); got != "e3,e4" {
+			if got := ids(entries); got != "103,104" {
 				// e1 sits AT the offset (exclusive); e2 is the agent's own.
 				// 🔴 e3 is a COLLEAGUE's — dropping it would make a multi-agent
 				// conversation read as a monologue to whoever answers next.
-				t.Fatalf("delta is %q, want \"e3,e4\"", got)
+				t.Fatalf("delta is %q, want \"103,104\"", got)
 			}
 		})
 
@@ -136,19 +141,19 @@ func Run(t *testing.T, name string, factory Factory) {
 			if err != nil {
 				t.Fatalf("ReadOpener: %v", err)
 			}
-			if got := ids(entries); got != "e1,e2,e3,e4" {
+			if got := ids(entries); got != "101,102,103,104" {
 				t.Fatalf("opener is %q, want all four: a fresh session must see its own turns", got)
 			}
 		})
 
 		t.Run("the opener honours the through cursor", func(t *testing.T) {
 			subject := factory(t)
-			entries, err := subject.Host.ReadOpener(context.Background(), subject.ConversationID, "c0002", 48000)
+			entries, err := subject.Host.ReadOpener(context.Background(), subject.ConversationID, "0002", 48000)
 			if err != nil {
 				t.Fatalf("ReadOpener: %v", err)
 			}
-			if got := ids(entries); got != "e1,e2" {
-				t.Fatalf("opener is %q, want \"e1,e2\": the request's range is fixed when it opens", got)
+			if got := ids(entries); got != "101,102" {
+				t.Fatalf("opener is %q, want \"101,102\": the request's range is fixed when it opens", got)
 			}
 		})
 
@@ -173,7 +178,7 @@ func Run(t *testing.T, name string, factory Factory) {
 				if err := subject.DeliverRing(standardRing(subject.ConversationID)); err != nil {
 					t.Fatalf("DeliverRing: %v", err)
 				}
-				if err := subject.Host.CloseRequest(ctx, "req_1", testCase.outcome, ""); err != nil {
+				if err := subject.Host.CloseRequest(ctx, "9e8d7c6b-5a49-4382-8170-6f5e4d3c2b1a", testCase.outcome, ""); err != nil {
 					t.Fatalf("CloseRequest: %v", err)
 				}
 				got, err := subject.OffsetOf()
@@ -448,6 +453,7 @@ func Run(t *testing.T, name string, factory Factory) {
 		runPlatformFacts(t, factory)
 		runApprovals(t, factory)
 		runHarnessSettings(t, factory)
+		runCatalogRefresh(t, factory)
 
 		t.Run("a logs ticket answers the policy and a push is taken whole", func(t *testing.T) {
 			subject := factory(t)
@@ -479,11 +485,11 @@ func Run(t *testing.T, name string, factory Factory) {
 
 func standardRing(conversationID string) contracts.Ring {
 	return contracts.Ring{
-		RingID:         "ring_1",
-		RequestID:      "req_1",
+		RingID:         "0b9d2f4e-3c1a-4e8b-9f7d-5a6c8e0b1d23",
+		RequestID:      "9e8d7c6b-5a49-4382-8170-6f5e4d3c2b1a",
 		ConversationID: conversationID,
 		Reason:         "mentioned",
-		Cause:          contracts.Cause{EntryID: "e4", AuthorID: "m1"},
+		Cause:          contracts.Cause{EntryID: "104", AuthorID: "m1"},
 		SinceCursor:    SeedOffset,
 		ThroughCursor:  SeedThrough,
 	}

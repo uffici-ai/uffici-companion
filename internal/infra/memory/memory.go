@@ -635,3 +635,17 @@ func (h *Host) SetHarnessSettings(revision int, settings json.RawMessage) error 
 // HarnessSettingsRefused is the byte count of the last block refused, 0 when
 // none was (#3433).
 func (h *Host) HarnessSettingsRefused() int { return h.settings.RefusedBytes() }
+
+// SendCatalogRefresh plays a person asking the machine to read its model
+// catalog again (#3606): the id reaches OnCatalogRefresh while a doorbell is
+// open, and is dropped while none is — never queued, never replayed by a later
+// connection, as the platform's `refresh` frame is not.
+func (h *Host) SendCatalogRefresh(refreshID int64) error {
+	h.mu.Lock()
+	open, handler := h.open, h.handlers.OnCatalogRefresh
+	h.mu.Unlock()
+	if open && handler != nil {
+		handler(refreshID)
+	}
+	return nil
+}

@@ -452,6 +452,12 @@ func TestTheFirstHelloConfirmsAnUpgradeAndPrunesOldVersions(t *testing.T) {
 		t.Error("the prune kept or removed the wrong directories")
 	}
 	s.Hello() // a later hello changes nothing
+	// Stopped, the supervisor's loop — and the prune inside it — has certainly
+	// finished: an over-prune still running at the check above cannot race past this.
+	s.Stop()
+	if !exists(filepath.Join(r.root, "1.0.0")) || !exists(filepath.Join(r.root, "2.0.0")) || !exists(partial) {
+		t.Error("once the supervisor stopped, the prune had removed a directory it must keep")
+	}
 }
 
 func TestRefusalsStartNoPlugin(t *testing.T) {

@@ -134,7 +134,10 @@ that declared the capability of that name, means the companion relays the agent'
 harness settings; `instanceReport` means the plugin may call
 [`instance.report`](#instancereport). `instanceModels`, only ever beside
 `instanceReport`, means a report may carry `models`; a companion without it
-refuses the field. `approvals` means the plugin may call the three
+refuses the field. `catalogRefresh`, only ever beside `instanceModels`, means the
+companion relays a [`refresh`](#refresh--companion--plugin) frame each time Uffici
+asks the machine to read its model catalog again, and a report may carry
+`catalogRefresh`; a companion without it refuses the field. `approvals` means the plugin may call the three
 [`approvals.*`](#approvalsopen-approvalsread-approvalsclaim) ops. An absent list means none, and a plugin ignores
 a name it does not know.
 
@@ -289,6 +292,20 @@ and `settings`, the same four fields as the hello's `harnessSettings`, relayed u
 - Sent only to a plugin whose hello declared `capabilities.harnessSettings`, after the companion's hello, for every block whose revision or organization differs from the last one the companion had — the same block delivered again after a reconnect to Uffici sends nothing.
 - A block that changed after the companion's hello was built follows that hello at once, so none is lost between the two; a plugin that attaches later receives the latest block in its hello.
 - 🔴 Never answered. A failed send is logged with the frame type only and never retried: the next hello carries the block.
+- Additive: a plugin that predates it ignores an unknown frame type, as every reader must.
+
+### `refresh` — companion → plugin
+
+A person asked the agent's machine to read its harness's model catalog again:
+`refreshId`, a positive integer, higher for a later ask. The plugin reads the
+catalog the way it did at start — no prompt, no model call — and answers with an
+[`instance.report`](#instancereport) whose `catalogRefresh.answered` is this
+`refreshId` and whose `catalogRefresh.changed` says whether its catalog changed,
+sent even when the catalog did not change.
+
+- Relayed unread, once per ask Uffici sends, only by a companion whose hello lists `catalogRefresh`, and only to a plugin whose last `instance.report` carried `catalogRefresh` — a plugin that never said it answers refreshes is never sent one.
+- With no plugin connected the ask is dropped, never queued: the person's page says the machine gave no answer, and they can ask again.
+- 🔴 Never answered on this wire. A failed send is logged with the frame type only and never retried.
 - Additive: a plugin that predates it ignores an unknown frame type, as every reader must.
 
 ### `call` — plugin → companion
@@ -510,6 +527,14 @@ tokens) — never a display name, a description or other text the harness's vend
 wrote. The companion relays it unread with the other facts, and a changed catalog
 is a change like any other. Sent only to a companion whose `hello` lists the
 `instanceModels` feature.
+
+`catalogRefresh`, optional, is `{answered?, changed?}`: present when the plugin
+answers [`refresh`](#refresh--companion--plugin) frames. `answered` — a positive
+integer — is the `refreshId` of the last one it answered, and `changed` whether the
+plugin's own catalog changed with that answer; both are kept on every later
+report. The companion relays it unread with the other facts; a report whose
+`answered` moved is a change like any other. Sent only to a companion whose
+`hello` lists the `catalogRefresh` feature.
 
 Sent only to a companion whose `hello` lists the `instanceReport` feature.
 

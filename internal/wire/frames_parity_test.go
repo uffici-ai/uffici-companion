@@ -116,6 +116,7 @@ func TestEveryStructMatchesItsSchema(t *testing.T) {
 		{"call", "call", &Call{}},
 		{"result", "result", &Result{}},
 		{"settings", "settings", &Settings{}},
+		{"refresh", "refresh", &Refresh{}},
 		{"hello", "pluginHello", &PluginHello{}},
 		{"hello", "companionHello", &CompanionHello{}},
 		{"entry", "entry", &Entry{}},

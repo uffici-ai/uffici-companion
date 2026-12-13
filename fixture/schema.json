@@ -223,6 +223,7 @@
             "expectUpload",
             "setSettings",
             "expectInstanceReport",
+            "refreshCatalog",
             "awaitApproval",
             "answerApproval",
             "expireApproval",
@@ -274,6 +275,12 @@
         "settings": {
           "type": "object",
           "description": "setSettings (#3433): the settings object, relayed byte for byte to the plugin and never read by the companion."
+        },
+        "refreshId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "refreshCatalog (#3606): the id of the platform's ask that the machine read its model catalog again."
         },
         "key": {
           "type": "string",

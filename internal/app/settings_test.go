@@ -187,7 +187,8 @@ func settingsFixturePath(t *testing.T) string {
 // 🔴 #3433 + #3432 in fixture mode: `setSettings` reaches a plugin that asked,
 // byte for byte; the plugin's `instance.report` becomes one `instance report`
 // line — states, reasons, indexes, never a value or a path — and
-// `expectInstanceReport` passes on it.
+// `expectInstanceReport` passes on it. #3606: the report carried
+// catalogRefresh, so `refreshCatalog` reaches the plugin as a `refresh` frame.
 func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 	home := shortHome(t)
 	token, err := EnsureToken(home, "")
@@ -221,6 +222,7 @@ func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 		t.Fatalf("the hello announced %v", features)
 	}
 	received := make(chan []byte, 1)
+	refreshed := make(chan []byte, 1)
 	go func() {
 		for {
 			_, raw, readErr := plugin.conn.Read(ctx)
@@ -240,7 +242,12 @@ func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 							"model": map[string]any{"state": "in_force", "value": "gpt-5.5-sol"},
 							"sandbox.extraReadFolders": map[string]any{"state": "refused", "reason": "entry_refused",
 								"entries": []any{map[string]any{"index": 0, "state": "refused", "reason": "missing"}}},
-						}}}})
+						}}, "catalogRefresh": map[string]any{}}})
+			case "refresh":
+				select {
+				case refreshed <- raw:
+				default:
+				}
 			case "brief":
 				requestID, _ := frame["requestId"].(string)
 				plugin.send(t, map[string]any{"v": 1, "type": "ack", "requestId": requestID, "outcome": "accepted", "session": "fresh"})
@@ -264,6 +271,14 @@ func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 		}
 	default:
 		t.Fatal("the plugin never received the settings frame")
+	}
+	select {
+	case raw := <-refreshed:
+		if string(raw) != `{"v":1,"type":"refresh","refreshId":4}` {
+			t.Fatalf("the plugin received %s", raw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the plugin never received the refresh frame")
 	}
 	logged := logSink.String()
 	if !strings.Contains(logged, `"msg":"instance report"`) ||

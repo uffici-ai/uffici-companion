@@ -60,7 +60,7 @@ func runApprovals(t *testing.T, factory Factory) {
 		// 🔴 A grant is claimed from ANY rung request of this agent in the
 		// conversation — here a later one — and exactly once.
 		later := standardRing(subject.ConversationID)
-		later.RingID, later.RequestID = "ring_approval_later", "f3a9c1d2-4b5e-4f60-8a7b-9c0d1e2f3a4b"
+		later.RingID, later.RequestID = "5c3e7a91-2d4b-4f86-9a1c-3e5f7b9d1a24", "f3a9c1d2-4b5e-4f60-8a7b-9c0d1e2f3a4b"
 		if err := subject.DeliverRing(later); err != nil {
 			t.Fatalf("DeliverRing: %v", err)
 		}

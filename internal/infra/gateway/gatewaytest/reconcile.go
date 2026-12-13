@@ -136,6 +136,18 @@ func (d *Double) SendSettings(block protocol.HarnessSettings) error {
 	return d.SendFrame(raw)
 }
 
+// SendRefresh sends a `refresh` frame on the live doorbell (#3606), checked
+// against the embedded protocol first, as SendSettings is.
+func (d *Double) SendRefresh(refreshID int64) error {
+	raw := mustJSON(protocol.Refresh{
+		Envelope: protocol.Envelope{Type: protocol.FrameRefresh, V: 1}, RefreshID: refreshID,
+	})
+	if err := protocol.Validate("refresh", raw); err != nil {
+		return fmt.Errorf("gatewaytest: the refresh frame is outside the protocol: %w", err)
+	}
+	return d.SendFrame(raw)
+}
+
 // SendFrame writes raw bytes on the live doorbell, unchecked — a gateway that
 // broke its own protocol, for the companion's refusal cases.
 func (d *Double) SendFrame(raw []byte) error {

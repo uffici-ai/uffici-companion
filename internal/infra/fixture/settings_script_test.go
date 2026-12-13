@@ -54,6 +54,19 @@ func TestASetSettingsStepNeedsARevisionAndSettings(t *testing.T) {
 	}
 }
 
+// #3606: a refresh with no id could relay nothing a plugin answers by.
+func TestARefreshCatalogStepNeedsAnID(t *testing.T) {
+	script := valid()
+	script.Steps = append(script.Steps, Step{Step: "refreshCatalog"})
+	if err := script.Validate(); err == nil || !strings.Contains(err.Error(), "refreshId") {
+		t.Fatalf("a refresh with no id was not refused: %v", err)
+	}
+	script.Steps[len(script.Steps)-1].RefreshID = 3
+	if err := script.Validate(); err != nil {
+		t.Fatalf("refused with an id: %v", err)
+	}
+}
+
 // The shipped settings script loads: the schema and the loader agree on both
 // steps and on `agentId`.
 func TestTheSettingsScriptLoads(t *testing.T) {

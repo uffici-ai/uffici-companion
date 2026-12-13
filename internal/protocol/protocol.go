@@ -60,6 +60,13 @@ type Settings struct {
 	HarnessSettings
 }
 
+// Refresh is the `refresh` doorbell frame (#3606): a person asked the
+// machine to read its harness's model catalog again. Relayed unread.
+type Refresh struct {
+	Envelope
+	RefreshID int64 `json:"refreshId"`
+}
+
 // HelloLimits are the bounds the gateway enforces on this connection's posts.
 type HelloLimits struct {
 	PostsPerMinute int `json:"postsPerMinute"`
@@ -142,6 +149,7 @@ const (
 	FrameRelease    = "release"
 	FrameDisconnect = "disconnect"
 	FrameSettings   = "settings"
+	FrameRefresh    = "refresh"
 )
 
 // ── Tickets ─────────────────────────────────────────────────────────────────
@@ -177,6 +185,9 @@ type InstanceFacts struct {
 	AdapterVersion  string          `json:"adapterVersion"`
 	// Models is the plugin's model catalog (#3605), relayed as it came.
 	Models json.RawMessage `json:"models,omitempty"`
+	// CatalogRefresh is the plugin's `{answered}` (#3606): the last refresh it
+	// answered, relayed as it came.
+	CatalogRefresh json.RawMessage `json:"catalogRefresh,omitempty"`
 }
 
 // PluginFacts is the attached plugin's self-description, from its hello (#2236).

@@ -78,7 +78,7 @@ func fixtureSubject(t *testing.T) hosttest.Subject {
 		},
 		Steps: []fixture.Step{{
 			Step: "ring", Conversation: "seeded", Reason: "mentioned",
-			CauseEntry: "e4", ThroughCursor: hosttest.SeedThrough,
+			CauseEntry: "104", ThroughCursor: hosttest.SeedThrough,
 		}},
 	}
 	host, err := fixture.New(script)
@@ -99,6 +99,7 @@ func fixtureSubject(t *testing.T) hosttest.Subject {
 		RefuseStatuses:        func() { host.RefuseStatuses(true) },
 		SetPlatformFeatures:   host.SetPlatformFeatures,
 		SetHarnessSettings:    host.SetHarnessSettings,
+		SendCatalogRefresh:    host.SendCatalogRefresh,
 		Approvals: hosttest.ApprovalControls{
 			Answer: host.AnswerApproval, Expire: host.ExpireApproval, RefuseNext: host.RefuseNextApproval,
 		},
@@ -135,6 +136,7 @@ func memorySubject(t *testing.T) hosttest.Subject {
 		RefuseStatuses:        func() { host.RefuseStatuses(errors.New("no answer")) },
 		SetPlatformFeatures:   host.SetPlatformFeatures,
 		SetHarnessSettings:    host.SetHarnessSettings,
+		SendCatalogRefresh:    host.SendCatalogRefresh,
 		Approvals: hosttest.ApprovalControls{
 			Answer: host.AnswerApproval, Expire: host.ExpireApproval, RefuseNext: host.RefuseNextApproval,
 		},
@@ -239,6 +241,7 @@ func gatewaySubject(t *testing.T) hosttest.Subject {
 		SetHarnessSettings: func(revision int, settings json.RawMessage) error {
 			return gatewaySettings(double, revision, settings)
 		},
+		SendCatalogRefresh: double.SendRefresh,
 		Approvals: hosttest.ApprovalControls{
 			Answer: double.AnswerApproval, Expire: double.ExpireApproval, RefuseNext: double.RefuseNextApproval,
 		},

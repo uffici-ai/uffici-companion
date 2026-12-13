@@ -184,3 +184,72 @@ func TestTheModelCatalogIsRelayedUnread(t *testing.T) {
 		t.Fatalf("a catalog carrying a name was taken: %v", result)
 	}
 }
+
+// 🔴 #3606: a report's catalogRefresh is relayed byte for byte, a moved
+// `answered` is a change, and the hello announces the feature beside
+// instanceModels; a malformed one is refused like any malformed report.
+func TestTheCatalogRefreshIsRelayedUnread(t *testing.T) {
+	var notified atomic.Int32
+	r := newStatusRig(t)
+	r.surface.onInstanceFacts = func() { notified.Add(1) }
+	conn := dialAsking(t, r.rig, false, map[string]any{"adapterVersion": "2.13.0"})
+	hello := receive(t, conn)
+	features, _ := hello["features"].([]any)
+	if !containsAny(features, wire.FeatureCatalogRefresh) || !containsAny(features, wire.FeatureInstanceModels) {
+		t.Fatalf("the hello does not announce catalogRefresh beside instanceModels: %v", features)
+	}
+	instanceReport(t, conn, "c1", map[string]any{"signInState": "signed_in", "catalogRefresh": map[string]any{}})
+	if got := string(r.surface.InstanceFacts().CatalogRefresh); got != `{}` {
+		t.Fatalf("relayed %s, want {}", got)
+	}
+	before := notified.Load()
+	instanceReport(t, conn, "c2", map[string]any{"signInState": "signed_in", "catalogRefresh": map[string]any{"answered": 7}})
+	if got := string(r.surface.InstanceFacts().CatalogRefresh); got != `{"answered":7}` {
+		t.Fatalf("relayed %s, want {\"answered\":7}", got)
+	}
+	if notified.Load() == before {
+		t.Fatal("a moved answered was not a change")
+	}
+	for i, bad := range []map[string]any{{"answered": 0}, {"answered": 1, "catalog": "x"}} {
+		result := instanceReport(t, conn, "bad"+string(rune('a'+i)), map[string]any{"signInState": "signed_in", "catalogRefresh": bad})
+		if result["error"] == nil {
+			t.Fatalf("a malformed catalogRefresh %v was taken: %v", bad, result)
+		}
+	}
+	if got := string(r.surface.InstanceFacts().CatalogRefresh); got != `{"answered":7}` {
+		t.Fatalf("a refused report changed the relay to %s", got)
+	}
+}
+
+// 🔴 #3606: a refresh reaches the plugin only when its last report carried
+// catalogRefresh — never one that did not say it answers refreshes — and with
+// no plugin connected it is dropped, never queued for the next one.
+func TestARefreshReachesOnlyAPluginThatAnswersIt(t *testing.T) {
+	r := newStatusRig(t)
+	r.surface.SendRefresh(1) // no plugin: dropped
+	conn := dialAsking(t, r.rig, false, map[string]any{"adapterVersion": "2.13.0"})
+	_ = receive(t, conn) // hello
+	if frame := receiveWithin(t, conn, 150*time.Millisecond); frame != nil {
+		t.Fatalf("a refresh asked with no plugin was queued: %v", frame)
+	}
+	instanceReport(t, conn, "n1", map[string]any{"signInState": "signed_in"})
+	r.surface.SendRefresh(2)
+	if frame := receiveWithin(t, conn, 150*time.Millisecond); frame != nil {
+		t.Fatalf("a plugin whose report carried no catalogRefresh was sent %v", frame)
+	}
+	instanceReport(t, conn, "n2", map[string]any{"signInState": "signed_in", "catalogRefresh": map[string]any{}})
+	r.surface.SendRefresh(3)
+	frame := receive(t, conn)
+	if frame["type"] != "refresh" || frame["refreshId"] != float64(3) || frame["v"] != float64(1) || len(frame) != 3 {
+		t.Fatalf("the plugin was sent %v, want refresh 3", frame)
+	}
+	raw, _ := json.Marshal(frame)
+	if err := wire.Validate(raw); err != nil {
+		t.Fatalf("the refresh frame fails the wire's schema: %v", err)
+	}
+	instanceReport(t, conn, "n3", map[string]any{"signInState": "signed_in"})
+	r.surface.SendRefresh(4)
+	if frame := receiveWithin(t, conn, 150*time.Millisecond); frame != nil {
+		t.Fatalf("a plugin whose LAST report dropped catalogRefresh was sent %v", frame)
+	}
+}

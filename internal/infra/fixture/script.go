@@ -230,6 +230,9 @@ type Step struct {
 	Revision *int            `json:"revision,omitempty"`
 	Settings json.RawMessage `json:"settings,omitempty"`
 
+	// refreshCatalog (#3606): the id of the platform's `refresh` ask.
+	RefreshID int64 `json:"refreshId,omitempty"`
+
 	// expectInstanceReport (#3432): the key, its state, its reason when set
 	// (shared with ring's `reason`), and one path-list entry by its saved index.
 	Key   string            `json:"key,omitempty"`
@@ -318,7 +321,7 @@ var knownSteps = map[string]bool{
 	"refuseNextQuestion": true, "restartHarness": true, "endHarnessSession": true,
 	"expectToolCall": true, "expectToolRerun": true, "expectMemory": true,
 	"interruptNextUpload": true, "expectUpload": true,
-	"setSettings": true, "expectInstanceReport": true,
+	"setSettings": true, "expectInstanceReport": true, "refreshCatalog": true,
 	"awaitApproval": true, "answerApproval": true, "expireApproval": true, "refuseNextApproval": true,
 }
 
@@ -496,6 +499,10 @@ func (s *Script) Validate() error {
 		case "setSettings":
 			if step.Revision == nil || len(step.Settings) == 0 {
 				return fmt.Errorf("fixture: step %d sets harness settings with no revision or no settings", i)
+			}
+		case "refreshCatalog":
+			if step.RefreshID <= 0 {
+				return fmt.Errorf("fixture: step %d asks for a catalog refresh with no refreshId", i)
 			}
 		case "expectInstanceReport":
 			// 🔴 A platform that never named the feature is sent no instance, so

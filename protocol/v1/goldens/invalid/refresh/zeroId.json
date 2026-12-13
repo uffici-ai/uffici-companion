@@ -1,0 +1,8 @@
+{
+	"reason": "a refresh id is a positive integer (#3606)",
+	"value": {
+		"type": "refresh",
+		"v": 1,
+		"refreshId": 0
+	}
+}

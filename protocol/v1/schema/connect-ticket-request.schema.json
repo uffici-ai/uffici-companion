@@ -254,6 +254,20 @@
 						],
 						"additionalProperties": false
 					}
+				},
+				"catalogRefresh": {
+					"type": "object",
+					"properties": {
+						"answered": {
+							"type": "integer",
+							"exclusiveMinimum": 0,
+							"maximum": 9007199254740991
+						},
+						"changed": {
+							"type": "boolean"
+						}
+					},
+					"additionalProperties": false
 				}
 			},
 			"required": [
