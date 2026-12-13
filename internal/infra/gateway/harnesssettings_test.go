@@ -16,6 +16,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 const (
@@ -53,7 +54,7 @@ func nextBlock(t *testing.T, blocks chan contracts.HarnessSettings) contracts.Ha
 	select {
 	case block := <-blocks:
 		return block
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnHarnessSettings was never called")
 	}
 	return contracts.HarnessSettings{}
@@ -180,7 +181,7 @@ func TestAChangedFeatureListReachesTheHandler(t *testing.T) {
 		if len(list) != 1 || list[0] != "instanceFacts" {
 			t.Fatalf("OnPlatformFeatures heard %v", list)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnPlatformFeatures was never called")
 	}
 }
@@ -309,5 +310,36 @@ func TestAChangedReportRidesTheOpenDoorbellWhenTheGatewayTakesTheFrame(t *testin
 	}
 	if refusals := r.double.Refusals(); len(refusals) != 0 {
 		t.Fatalf("the double refused a frame: %v", refusals)
+	}
+}
+
+// 🔴 A change set while the doorbell is connected but its hello not yet read —
+// before the companion knows the gateway takes the frame — goes out the moment
+// the hello lands, never at the next heartbeat. The release Check of
+// 0.26.0-dev.452 timed out on exactly this race in the test above; the double's
+// HelloLag holds the window open so it is met on every run.
+func TestAChangeSetBeforeTheHelloRidesTheFrameOnceTheHelloLands(t *testing.T) {
+	r := newRig(t, func(d *gatewaytest.Double) {
+		d.HeartbeatSeconds = 30
+		d.HelloLag = 400 * time.Millisecond
+		d.SetPlatformFeatures([]string{protocol.PlatformFeatureInstanceFactsFrame})
+	})
+	r.host.SetConnectFacts(contracts.ConnectFacts{Instance: instanceFacts(false, "gpt-6.2-sol")})
+	r.open(t)
+	r.connected(t)
+	r.host.SetConnectFacts(contracts.ConnectFacts{Instance: instanceFacts(true, "gpt-6.3")})
+	// Well inside the 30 s heartbeat: only the hello can have sent it.
+	deadline := time.Now().Add(testwait.Eventually)
+	for len(r.double.FactsFrames()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the change set before the hello waited for the heartbeat")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := r.double.FactsFrames()[0]; got.Model != "gpt-6.3" || got.Ready == nil || !*got.Ready {
+		t.Fatalf("the frame carried %+v, want the latest facts", got)
+	}
+	if facts := r.double.ConnectFacts(); len(facts) != 1 {
+		t.Fatalf("%d connections, want 1 — the change reconnected the doorbell", len(facts))
 	}
 }

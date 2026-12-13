@@ -12,6 +12,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/infra/logsim"
 	"github.com/uffici-ai/uffici-companion/internal/redact"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // refusal is a classified platform refusal, with the delay it names.
@@ -400,7 +401,7 @@ func TestTheShipperLoggingThroughTheTeeNeverDeadlocks(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("the shipper deadlocked logging through the tee")
 	}
 	if len(host.Batches()) != 1 || shipper.Capturing() {

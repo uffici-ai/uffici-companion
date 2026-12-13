@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // The double is only a pin if it REFUSES what the gateway refuses. These drive
@@ -126,7 +127,7 @@ func TestTheDoorbellDisconnectsAnythingButAnAck(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&ticket)
 	_ = resp.Body.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, d.URL()+"/v1/doorbell", &websocket.DialOptions{
 		HTTPClient: d.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + ticket.Ticket}},
@@ -229,7 +230,7 @@ func TestIsGoneNamesAConnectionAlreadyGone(t *testing.T) {
 	var ticket protocol.TicketResponse
 	_ = json.NewDecoder(resp.Body).Decode(&ticket)
 	_ = resp.Body.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, d.URL()+"/v1/doorbell", &websocket.DialOptions{
 		HTTPClient: d.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + ticket.Ticket}},
@@ -243,7 +244,7 @@ func TestIsGoneNamesAConnectionAlreadyGone(t *testing.T) {
 	}
 	// The client drops the connection; the double notices and the session ends.
 	_ = conn.CloseNow()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for d.LiveSessions() != 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the dropped session never ended")
@@ -280,7 +281,7 @@ func TestTheDoubleRingsOnlyInsideTheProtocol(t *testing.T) {
 	var ticket protocol.TicketResponse
 	_ = json.NewDecoder(resp.Body).Decode(&ticket)
 	_ = resp.Body.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, d.URL()+"/v1/doorbell", &websocket.DialOptions{
 		HTTPClient: d.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + ticket.Ticket}},

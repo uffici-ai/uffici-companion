@@ -17,6 +17,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/memory"
 	memtransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/memory"
 	"github.com/uffici-ai/uffici-companion/internal/requests"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -175,7 +176,7 @@ func readStatusFile(t *testing.T, dir string) map[string]any {
 
 func waitStatus(t *testing.T, s *Surface, want func(PluginStatusReport) bool, what string) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for !want(s.PluginStatus()) {
 		if time.Now().After(deadline) {
 			t.Fatalf("PluginStatus never became %s; it is %+v", what, s.PluginStatus())
@@ -369,7 +370,7 @@ func TestPluginStatusFollowsTheConnection(t *testing.T) {
 	if status := r.surface.PluginStatus(); status != (PluginStatusReport{}) {
 		t.Fatalf("after the disconnect PluginStatus is %+v", status)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for readStatusFile(t, r.stateDir) != nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the state file outlived the plugin")
@@ -407,7 +408,7 @@ func TestReadPluginStatus(t *testing.T) {
 
 func waitAttached(t *testing.T, manager *requests.Manager) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for !manager.Attached() {
 		if time.Now().After(deadline) {
 			t.Fatal("never attached")
@@ -464,7 +465,7 @@ func TestConversationFoldersAreAdvertisedOnlyBesideFiles(t *testing.T) {
 			t.Errorf("%s: the plugin's ask was not kept", tc.name)
 		}
 		_ = conn.Close("")
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(testwait.Eventually)
 		for r.surface.ConversationFoldersAsked() {
 			if time.Now().After(deadline) {
 				t.Fatalf("%s: the ask outlived the plugin", tc.name)

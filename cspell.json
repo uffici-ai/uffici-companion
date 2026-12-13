@@ -32,6 +32,7 @@
 		"sigstore",
 		"statedir",
 		"testdata",
+		"testwait",
 		"trixie",
 		"uffici",
 		"unrewritten"

@@ -22,6 +22,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
 	"github.com/uffici-ai/uffici-companion/internal/infra/memory"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // suiteToolAnswer is what every subject's seeded tool answers. The URN is
@@ -273,7 +274,7 @@ func gatewaySettings(double *gatewaytest.Double, revision int, settings json.Raw
 }
 
 func eventually(condition func() bool) bool {
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for time.Now().Before(deadline) {
 		if condition() {
 			return true

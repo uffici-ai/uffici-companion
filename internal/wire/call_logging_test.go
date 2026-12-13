@@ -18,6 +18,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/redact"
 	"github.com/uffici-ai/uffici-companion/internal/requests"
 	"github.com/uffici-ai/uffici-companion/internal/surface"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -120,7 +121,7 @@ func TestACallPayloadNeverReachesALogLine(t *testing.T) {
 	// exists. The one-shot read failed the release train's check on a loaded runner
 	// (ledger class 24).
 	logged := logs.String()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for strings.Count(logged, `"msg":"call answered"`) < len(calls) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 		logged = logs.String()
@@ -151,7 +152,7 @@ func sendFrame(t *testing.T, conn *memtransport.Conn, frame map[string]any) {
 
 func receiveFrame(t *testing.T, conn *memtransport.Conn) []byte {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	raw, err := conn.Receive(ctx)
 	if err != nil {
@@ -232,7 +233,7 @@ func TestLogsPushIsAnsweredQuietlyAndLeavesNoContent(t *testing.T) {
 	}
 
 	logged := logs.String()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for strings.Count(logged, `"msg":"call answered"`) < len(calls) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 		logged = logs.String()
@@ -324,7 +325,7 @@ func TestAnApprovalsActionNeverReachesALogLine(t *testing.T) {
 		}
 	}
 	logged := logs.String()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for strings.Count(logged, `"msg":"call answered"`) < 5 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 		logged = logs.String()

@@ -22,6 +22,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/procgroup"
 	"github.com/uffici-ai/uffici-companion/internal/setup"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // scriptedPath is the scripted program that stands in for the plugin.
@@ -189,7 +190,7 @@ func (r *rig) start(o Options) *Supervisor {
 
 func eventually(t *testing.T, what string, check func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for !check() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)

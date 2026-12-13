@@ -10,6 +10,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // openWithRefreshes opens the doorbell with a handler collecting every
@@ -33,7 +34,7 @@ func nextRefresh(t *testing.T, refreshes chan int64) int64 {
 	select {
 	case id := <-refreshes:
 		return id
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnCatalogRefresh was never called")
 	}
 	return 0

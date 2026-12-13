@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // 🔴 #2673 self-review H1–H3, M6, M7, L8–L11: the fence holds at the ACT, not
@@ -185,7 +187,7 @@ func TestAnUploadOfAFIFOIsRefusedAndNeverBlocks(t *testing.T) {
 		if ClassOf(err) != ClassLocalFileMissing {
 			t.Fatalf("a FIFO answered %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		// Unblock the stuck open before failing, so the test binary can exit.
 		if writer, err := os.OpenFile(filepath.Join(ws.Root(), "pipe"), os.O_WRONLY, 0); err == nil {
 			_ = writer.Close()

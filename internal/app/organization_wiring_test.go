@@ -15,6 +15,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/reconcile"
 	"github.com/uffici-ai/uffici-companion/internal/requests"
 	"github.com/uffici-ai/uffici-companion/internal/statedir"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // closingHost records every upstream close.
@@ -139,7 +140,7 @@ func TestAnOrganizationChangeThroughTheRealRequestManager(t *testing.T) {
 		}()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(testwait.Eventually):
 			t.Fatalf("the ring of %s waited on the organization change", requestID)
 		}
 	}
@@ -167,7 +168,7 @@ func TestAnOrganizationChangeThroughTheRealRequestManager(t *testing.T) {
 	go func() { _ = host.DeliverCancel("req_stopped", contracts.CancelStop); close(stopped) }()
 	select {
 	case <-stopped:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("a person's stop waited on the organization change")
 	}
 	if manager.OpenFor("conv_3") {

@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // scriptedPath is the scripted program every version 2 test runs as a plugin
@@ -243,7 +245,7 @@ func (r *pluginRig) assertNothingSpent() {
 func readEnv(t *testing.T, path string) map[string]string {
 	t.Helper()
 	var raw []byte
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for {
 		var err error
 		raw, err = os.ReadFile(path)

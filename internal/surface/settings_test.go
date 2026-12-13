@@ -12,6 +12,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	memtransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/memory"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -50,7 +51,7 @@ func dialAsking(t *testing.T, r *rig, asks bool, instance map[string]any) *memtr
 // rawFrame reads one frame as bytes, checked against the wire's own schema.
 func rawFrame(t *testing.T, conn *memtransport.Conn) []byte {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	raw, err := conn.Receive(ctx)
 	if err != nil {
@@ -247,7 +248,7 @@ func TestAReattachingPluginReceivesTheLatestInItsHello(t *testing.T) {
 	r.surface.SetHarnessSettings(surfaceBlock(1, `{}`))
 	rawFrame(t, first)
 	_ = first.Close("")
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for {
 		r.surface.mu.Lock()
 		gone := r.surface.settings.sink == nil

@@ -17,6 +17,7 @@ import (
 	wstransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/websocket"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 	"github.com/uffici-ai/uffici-companion/internal/registry"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // settingsValueMarker is secret-shaped and inside a settings value: it must
@@ -197,7 +198,7 @@ func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 		t.Fatalf("EnsureToken: %v", err)
 	}
 	socket := filepath.Join(home, SocketFile)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 
 	logSink := &syncBuffer{}
@@ -292,7 +293,7 @@ func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 		if string(raw) != `{"v":1,"type":"refresh","refreshId":4}` {
 			t.Fatalf("the plugin received %s", raw)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("the plugin never received the refresh frame")
 	}
 	logged := logSink.String()

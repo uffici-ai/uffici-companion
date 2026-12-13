@@ -132,6 +132,11 @@ type Double struct {
 	// real registry lags the socket, and a test that closes "the next" session
 	// must not mistake the last one for it. Zero in most tests.
 	CloseLag time.Duration
+	// HelloLag is how long an accepted doorbell waits before its hello: the
+	// socket reads as connected while the companion has heard nothing yet, the
+	// window a change set "right after connecting" can land in. Zero in most
+	// tests.
+	HelloLag time.Duration
 	// ConversationTTL is a conversation ticket's lifetime.
 	ConversationTTL time.Duration
 	// PairingTTL is how long a pairing code lives (#1966).
@@ -479,6 +484,7 @@ func (d *Double) upgrade(w http.ResponseWriter, r *http.Request) {
 	if err := protocol.Validate("hello", hello); err != nil {
 		d.refuse("hello: " + err.Error())
 	}
+	time.Sleep(d.HelloLag)
 	_ = conn.Write(ctx, websocket.MessageText, hello)
 	go d.heartbeat(ctx, s)
 	d.readAcks(ctx, s)

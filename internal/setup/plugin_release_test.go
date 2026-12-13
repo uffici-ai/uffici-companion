@@ -21,6 +21,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/statedir"
 	"github.com/uffici-ai/uffici-companion/internal/surface"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // dirTarball packs a folder under top/, keeping each file's executable bit.
@@ -190,7 +191,7 @@ func newPluginUpgradeRig(t *testing.T) *pluginUpgradeRig {
 		Exec:   func(string, []string) error { t.Fatal("handed over"); return nil },
 		Doctor: func(context.Context) int { r.events = append(r.events, "doctor"); return ExitOK },
 		// The restart is the companion's: the stand-in clears the pending flag.
-		PendingWait: 5 * time.Second,
+		PendingWait: testwait.Eventually,
 	}
 	u.onRun = func() {
 		// The new plugin says hello (the companion confirms it, keeping the

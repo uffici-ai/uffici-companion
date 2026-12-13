@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // 🔴 #3606, end to end through the daemon: the platform's `refresh` reaches a
@@ -67,7 +68,7 @@ func TestARefreshFromThePlatformReachesOnlyAPluginThatAnswersIt(t *testing.T) {
 		t.Helper()
 		plugin.send(t, map[string]any{"v": 1, "type": "call", "callId": callID, "op": "instance.report",
 			"deadlineMs": 5000, "payload": payload})
-		if result := next("result", 5*time.Second); result == nil || result["error"] != nil {
+		if result := next("result", testwait.Eventually); result == nil || result["error"] != nil {
 			t.Fatalf("the report was answered %v", result)
 		}
 	}
@@ -86,7 +87,7 @@ func TestARefreshFromThePlatformReachesOnlyAPluginThatAnswersIt(t *testing.T) {
 	}
 	report("r2", map[string]any{"signInState": "signed_in", "catalogRefresh": map[string]any{}})
 	refresh(2)
-	frame := next("refresh", 5*time.Second)
+	frame := next("refresh", testwait.Eventually)
 	if frame == nil || frame["refreshId"] != float64(2) || frame["v"] != float64(1) {
 		t.Fatalf("the plugin was sent %v, want refresh 2", frame)
 	}

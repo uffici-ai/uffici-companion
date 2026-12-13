@@ -18,6 +18,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 const (
@@ -194,7 +195,7 @@ func (r *rig) ring(t *testing.T) contracts.Ring {
 	select {
 	case ring := <-r.rings:
 		return ring
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnRing was never called")
 	}
 	return contracts.Ring{}
@@ -202,7 +203,7 @@ func (r *rig) ring(t *testing.T) contracts.Ring {
 
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for time.Now().Before(deadline) {
 		if condition() {
 			return
@@ -233,7 +234,7 @@ func nextEnd(t *testing.T, r *rig) string {
 	select {
 	case reason := <-r.ended:
 		return reason
-	case <-time.After(10 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnDisconnect was never called")
 	}
 	return ""
@@ -400,7 +401,7 @@ func TestACancelReachesOnCancelInTheProtocolsWords(t *testing.T) {
 		if got[0] != requestID || contracts.CancelReason(got[1]) != contracts.CancelStop {
 			t.Fatalf("OnCancel(%q, %q)", got[0], got[1])
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnCancel was never called")
 	}
 }
@@ -425,7 +426,7 @@ func TestAReleaseReachesOnReleaseAndDropsTheConversationsTicket(t *testing.T) {
 		if got[0] != conversationID || contracts.ReleaseReason(got[1]) != contracts.ReleasePassEnded {
 			t.Fatalf("OnRelease(%q, %q)", got[0], got[1])
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnRelease was never called")
 	}
 	if _, err := r.host.ReadSince(context.Background(), conversationID, "1040", "1042", 0); err != nil {

@@ -398,6 +398,16 @@ func (d *doorbell) connectOnce(ctx context.Context, policy *backoff) (endKind, t
 				if readable {
 					h.facts.setFeatures(hello.PlatformFeatures)
 				}
+				// 🔴 A change set before this hello was read — its signal taken
+				// while helloAt was zero, or the feature list not yet known — is
+				// sent now, not at the next heartbeat (the release Check that
+				// timed out on 0.26.0-dev.452): the frame's "at once" holds for a
+				// change racing the hello too.
+				if instanceChanged(mintedInstance, h.facts.instance()) {
+					if reported, ok := h.reportFacts(connCtx, conn); ok {
+						mintedInstance = reported
+					}
+				}
 				// The agent's harness settings ride the hello (#3433), through the
 				// one parse every block takes.
 				var carried struct {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/uffici-ai/uffici-companion/internal/statedir"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 const (
@@ -198,7 +199,7 @@ func TestOwedNeverWaitsOnTheChange(t *testing.T) {
 			if !owed {
 				t.Fatal("a held change is not owed")
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(testwait.Eventually):
 			t.Fatal("Owed waited on the change")
 		}
 	}
@@ -263,7 +264,7 @@ func TestOrganizationChangeStopsWithTheProcess(t *testing.T) {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("waited too long")

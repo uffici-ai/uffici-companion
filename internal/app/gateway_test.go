@@ -15,6 +15,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 	"github.com/uffici-ai/uffici-companion/internal/registry"
 	"github.com/uffici-ai/uffici-companion/internal/surface"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	wirepkg "github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -232,7 +233,7 @@ func TestTheDaemonAnswersARingThroughTheGateway(t *testing.T) {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(testwait.Eventually):
 			t.Error("the daemon did not stop")
 		}
 	})
@@ -288,7 +289,7 @@ func TestTheDaemonAnswersARingThroughTheGateway(t *testing.T) {
 
 func waitUntil(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for time.Now().Before(deadline) {
 		if condition() {
 			return
@@ -334,7 +335,7 @@ func startDaemon(t *testing.T, config Config) {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(testwait.Eventually):
 			t.Error("the daemon did not stop")
 		}
 	})
@@ -382,7 +383,7 @@ func TestTheDoctorWaitsForAServiceThatIsStillStarting(t *testing.T) {
 	}()
 
 	out := &syncBuffer{}
-	code := DoctorWith(context.Background(), config, out, DoctorOptions{AwaitCompanion: 10 * time.Second})
+	code := DoctorWith(context.Background(), config, out, DoctorOptions{AwaitCompanion: testwait.Eventually})
 	if code != ExitOK || !strings.Contains(out.String(), "running on this machine — asked it") {
 		t.Fatalf("exit %d:\n%s", code, out.String())
 	}
@@ -405,7 +406,7 @@ func TestTheDoctorReportsARunningCompanionThatIsNotConnected(t *testing.T) {
 	})
 
 	out := &syncBuffer{}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	if code := Doctor(ctx, config, out); code != ExitMiss {
 		t.Fatalf("exit %d, want %d:\n%s", code, ExitMiss, out.String())

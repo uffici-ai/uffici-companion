@@ -12,6 +12,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/memory"
 	memtransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/memory"
 	"github.com/uffici-ai/uffici-companion/internal/requests"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -97,7 +98,7 @@ func (r *rig) attach(t *testing.T, token string) *memtransport.Conn {
 	// PROCESSES the frame, after its hello is already on the wire. A test that
 	// acts on the manager before then races it — a release is dropped, a ring is
 	// held — so return only once the attach is observed (#2571, ledger class 24).
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for !r.manager.Attached() {
 		if time.Now().After(deadline) {
 			t.Fatal("the surface never attached the plugin after its ready")
@@ -137,7 +138,7 @@ func receiveWithin(t *testing.T, conn *memtransport.Conn, window time.Duration) 
 
 func receive(t *testing.T, conn *memtransport.Conn) map[string]any {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	raw, err := conn.Receive(ctx)
 	if err != nil {
@@ -156,7 +157,7 @@ func waitClosed(t *testing.T, conn *memtransport.Conn) string {
 	select {
 	case <-conn.Closed():
 		return conn.CloseReason()
-	case <-time.After(2 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("the surface never closed the connection")
 		return ""
 	}
@@ -191,7 +192,7 @@ func TestOnHelloHearsOnlyAcceptedHellos(t *testing.T) {
 	}
 	select {
 	case <-heard:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("an accepted hello was not heard")
 	}
 }
@@ -357,7 +358,7 @@ func TestAWholeTurnTravelsTheWire(t *testing.T) {
 	send(t, conn, map[string]any{"v": 1, "type": "post", "requestId": "req_1", "text": "the invoice is filed"})
 	send(t, conn, map[string]any{"v": 1, "type": "done", "requestId": "req_1", "outcome": "answered"})
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for {
 		offset, err := r.host.OffsetOf("conv_1")
 		if err != nil {
@@ -701,12 +702,12 @@ func TestAHarnessRestartIsHandedTheAcknowledgedRequestAndAReconnectIsNot(t *test
 			// unacknowledged — which every reconnect is owed, the same process included.
 			select {
 			case <-acks.acked:
-			case <-time.After(2 * time.Second):
+			case <-time.After(testwait.Eventually):
 				t.Fatal("the manager never handled the ack")
 			}
 			// Hermes goes away mid-turn.
 			_ = first.Close("gone")
-			deadline := time.Now().Add(2 * time.Second)
+			deadline := time.Now().Add(testwait.Eventually)
 			for r.manager.Attached() {
 				if time.Now().After(deadline) {
 					t.Fatal("the surface never noticed the plugin left")
@@ -770,7 +771,7 @@ func TestAQuestionIsAdvertisedAndRelayed(t *testing.T) {
 		"v": 1, "type": "post", "requestId": "req_1", "text": "Which pump?",
 		"question": map[string]any{"id": "clarify_1", "choices": []string{"North", "South"}, "multiSelect": false},
 	})
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for len(r.host.Questions()) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the question never reached the host: the post went out as plain text")
@@ -835,7 +836,7 @@ func TestAPostsCitationsAndActivityReachTheHost(t *testing.T) {
 		"citations": []string{"urn:uffici:tool_call:42"},
 		"activity":  []map[string]string{{"tool": "web_extract", "summary": "Read the status page."}},
 	})
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for len(r.host.PostExtras()) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the post's citations and activity never reached the host")

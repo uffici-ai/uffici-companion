@@ -11,6 +11,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // 🔴 #3254 requirement 39: the steps before the first ring run after EVERY
@@ -67,7 +68,7 @@ func TestStepsBeforeRingsRunPerConnectionAndHoldFramesInOrder(t *testing.T) {
 			if got != want {
 				t.Fatalf("got %s, want %s — a held frame was delivered out of order", got, want)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(testwait.Eventually):
 			t.Fatalf("%s was never delivered once the steps passed", want)
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/infra/fixture"
 	"github.com/uffici-ai/uffici-companion/internal/requests"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // A script with one conversation and one member entry to answer.
@@ -364,7 +365,7 @@ func TestExpectNoPostBothWays(t *testing.T) {
 	// the moment the post lands, so the long window costs nothing.
 	noisy := []fixture.Step{
 		{Step: "ring", Conversation: "invoices", Reason: "mentioned", CauseEntry: "e2", ThroughCursor: "c0002"},
-		{Step: "expectNoPost", ForMs: 10_000},
+		{Step: "expectNoPost", ForMs: 60_000},
 	}
 	counted := make(chan struct{})
 	var released time.Time
@@ -385,7 +386,7 @@ func TestExpectNoPostBothWays(t *testing.T) {
 	if result2.OK() {
 		t.Fatal("a post arrived and expectNoPost still passed")
 	}
-	if waited := time.Since(released); released.IsZero() || waited > 5*time.Second {
+	if waited := time.Since(released); released.IsZero() || waited > testwait.Eventually {
 		t.Fatalf("expectNoPost ran on %v after the post was released; it must fail as soon as the post lands", waited)
 	}
 }

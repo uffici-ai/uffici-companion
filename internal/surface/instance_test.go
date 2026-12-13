@@ -8,6 +8,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	memtransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/memory"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -100,7 +101,7 @@ func TestInstanceFactsFollowThePluginAndItsStatus(t *testing.T) {
 	}
 
 	_ = conn.Close("")
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for r.surface.InstanceFacts() != nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the facts outlived the plugin")

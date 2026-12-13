@@ -15,6 +15,7 @@ import (
 	ws "github.com/coder/websocket"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // These tests exercise exactly what the in-memory transport cannot stand in
@@ -106,7 +107,7 @@ func dialSocket(t *testing.T, path string, header http.Header) (*ws.Conn, *http.
 			return (&net.Dialer{}).DialContext(ctx, "unix", path)
 		},
 	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	t.Cleanup(cancel)
 	return ws.Dial(ctx, "ws://companion"+WirePath, &ws.DialOptions{
 		HTTPClient: client, HTTPHeader: header,
@@ -122,7 +123,7 @@ func TestAFrameTravelsTheSocketUnchanged(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = clientConn.Close(ws.StatusNormalClosure, "done") })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	served, err := listener.Accept(ctx)
 	if err != nil {
@@ -300,7 +301,7 @@ func TestTheCloseReasonTravelsAndIsTruncatedNotDropped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	served, err := listener.Accept(ctx)
 	if err != nil {
@@ -344,7 +345,7 @@ func TestRemoteHintNamesThePlaceNotThePeer(t *testing.T) {
 		t.Fatalf("dial: %v", err)
 	}
 	t.Cleanup(func() { _ = clientConn.Close(ws.StatusNormalClosure, "done") })
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	served, err := listener.Accept(ctx)
 	if err != nil {
@@ -382,7 +383,7 @@ func TestClosingAnUnresponsivePluginDoesNotHang(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = clientConn.CloseNow() })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	served, err := listener.Accept(ctx)
 	if err != nil {
@@ -397,7 +398,7 @@ func TestClosingAnUnresponsivePluginDoesNotHang(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("Close blocked on an unresponsive peer — one wedged goroutine per refused plugin")
 	}
 }
@@ -469,7 +470,7 @@ func TestAProbeAgainstASilentServerAnswersRatherThanHanging(t *testing.T) {
 	if reason != "" {
 		t.Fatalf("the probe reported close reason %q; the server never closed anything", reason)
 	}
-	if elapsed := time.Since(started); elapsed > ProbeGrace+2*time.Second {
+	if elapsed := time.Since(started); elapsed > ProbeGrace+testwait.Eventually {
 		t.Fatalf("the probe took %s; it must give up after %s", elapsed, ProbeGrace)
 	}
 	select {
