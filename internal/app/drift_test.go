@@ -102,7 +102,7 @@ func TestTheDoctorReportsThePluginsDrift(t *testing.T) {
 	// #3593: this companion is 9.9.9. A plugin as new that sends no report is
 	// not old, and an upgrade is no advice; an older one (0.1.0) predates it.
 	detach = attach(map[string]any{"pluginVersion": "9.9.9"})
-	if lines := doctor(); !slices.Equal(lines, []string{"not reported — this plugin does not report its harness's drift"}) {
+	if lines := doctor(); !slices.Equal(lines, []string{driftNotYetReported}) {
 		t.Fatalf("a current plugin with no report printed %q", lines)
 	}
 	detach()
@@ -116,7 +116,8 @@ func TestTheDoctorReportsThePluginsDrift(t *testing.T) {
 
 func TestTheDoctorDescribesTheDrift(t *testing.T) {
 	const predates = "not reported — the plugin predates the report; uffici upgrade brings one that does"
-	const doesNot = "not reported — this plugin does not report its harness's drift"
+	// #3636: a current plugin's missing report is "not yet", never "does not report".
+	const doesNot = "not reported yet — the plugin reports its harness's drift once its harness has started"
 	for _, testCase := range []struct {
 		name              string
 		drift             *wstransport.HealthDrift

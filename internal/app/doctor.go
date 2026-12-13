@@ -319,10 +319,16 @@ var driftKinds = []struct {
 		func(d *wstransport.HealthDrift) []string { return d.Instance }, true},
 }
 
+// driftNotYetReported is the line for no report from a plugin as new as the
+// companion (#3636): a plugin that starts its harness on demand reports the
+// harness's drift once it has started it, so "does not report" would be false
+// after every restart.
+const driftNotYetReported = "not reported yet — the plugin reports its harness's drift once its harness has started"
+
 // describeDrift is the doctor's lines about the harness's drift from the
 // plugin policy (#1994 decision 13): one per kind present, `none` when the
 // plugin read every kind and found nothing, and `not reported` when the plugin
-// sends none. A kind the plugin could not read says so rather than reading as
+// sends none (yet). A kind the plugin could not read says so rather than reading as
 // clean.
 //
 // A missing report blames the plugin's age, and advises an upgrade, only when
@@ -332,7 +338,7 @@ var driftKinds = []struct {
 func describeDrift(drift *wstransport.HealthDrift, pluginVersion, companionVersion string) []string {
 	if drift == nil {
 		if order, ok := setup.CompareReleaseVersions(pluginVersion, companionVersion); ok && order >= 0 {
-			return []string{"not reported — this plugin does not report its harness's drift"}
+			return []string{driftNotYetReported}
 		}
 		return []string{"not reported — the plugin predates the report; uffici upgrade brings one that does"}
 	}

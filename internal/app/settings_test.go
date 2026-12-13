@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -228,6 +229,7 @@ func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 	// on a loaded runner the plugin never saw it (#3626). The stand-in answers the brief only
 	// once the refresh is here, so the run cannot end first: an event, not a longer clock.
 	refreshSeen := make(chan struct{})
+	var refreshOnce sync.Once
 	go func() {
 		for {
 			_, raw, readErr := plugin.conn.Read(ctx)
@@ -251,7 +253,7 @@ func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 			case "refresh":
 				select {
 				case refreshed <- raw:
-					close(refreshSeen)
+					refreshOnce.Do(func() { close(refreshSeen) })
 				default:
 				}
 			case "brief":
