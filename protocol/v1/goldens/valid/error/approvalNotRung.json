@@ -1,0 +1,7 @@
+{
+	"error": {
+		"class": "not_rung",
+		"instruction": "This request has not started, so the approval could not be used. Wait for it to start.",
+		"retryable": false
+	}
+}

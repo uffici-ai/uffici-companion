@@ -1,0 +1,4 @@
+{
+	"kind": "harness_command",
+	"action": "npm install --save-dev vitest"
+}

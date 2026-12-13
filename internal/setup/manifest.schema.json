@@ -419,6 +419,39 @@
             }
           }
         },
+        "uninstall": {
+          "description": "Optional, version 2 only. What `uffici uninstall` runs before it removes the companion's folders: the plugin's own clean-up of what it set up outside them, such as signing its harness instance out. A failure is reported and the uninstall goes on.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command"
+          ],
+          "properties": {
+            "command": {
+              "description": "The argv, never through a shell. Its first word is the bare name of a `requires` tool or a path inside the plugin directory; `${pluginDir}`, `${dataDir}`, `${instanceHome}` and `${workspace}` are substituted.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "failures": {
+              "description": "One sentence per exit code (a decimal string, 1 to 255), printed when the step exits with that code.",
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            }
+          }
+        },
         "run": {
           "description": "The plugin process the companion starts and supervises.",
           "type": "object",

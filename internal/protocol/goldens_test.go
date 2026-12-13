@@ -18,10 +18,16 @@ func newFor(t *testing.T, schema string) any {
 	switch schema {
 	case "ack":
 		return &Ack{}
+	case "facts":
+		return &Facts{}
 	case "cancel":
 		return &Cancel{}
 	case "release":
 		return &Release{}
+	case "settings":
+		return &Settings{}
+	case "refresh":
+		return &Refresh{}
 	case "close-request":
 		return &CloseRequest{}
 	case "close-response":
@@ -54,6 +60,14 @@ func newFor(t *testing.T, schema string) any {
 		return &LogBatch{}
 	case "log-batch-response":
 		return &LogBatchResponse{}
+	case "approval-claim-response":
+		return &ApprovalClaimResponse{}
+	case "approval-open-request":
+		return &ApprovalOpenRequest{}
+	case "approval-open-response":
+		return &ApprovalOpenResponse{}
+	case "approval-read-response":
+		return &ApprovalReadResponse{}
 	case "memory-forget-request":
 		return &MemoryForgetRequest{}
 	case "memory-forget-response":
@@ -117,7 +131,7 @@ func newFor(t *testing.T, schema string) any {
 // platform, so its golden must survive a decode→encode round trip unchanged:
 // the encoder emits exactly what the contract admits, no more and no less.
 var clientBodies = map[string]bool{
-	"ack": true, "close-request": true, "connect-ticket-request": true,
+	"ack": true, "facts": true, "close-request": true, "connect-ticket-request": true,
 	"conversation-ticket-request": true, "pairing-request": true, "post-request": true, "tool-call-request": true,
 	"log-batch": true, "logs-ticket-request": true,
 	// The agent's memory (#2385): the companion encodes all four requests.
@@ -129,6 +143,8 @@ var clientBodies = map[string]bool{
 	"transfer-request": true,
 	// The reconcile mint and the status read (#3420).
 	"reconcile-ticket-request": true, "conversation-status-request": true,
+	// An approval's open (#3416); the read and the claim carry no body.
+	"approval-open-request": true,
 }
 
 type golden struct{ schema, name string }

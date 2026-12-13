@@ -61,3 +61,22 @@ func describeProcess(state pluginrun.State) string {
 	}
 	return line
 }
+
+// ResetSettings is `uffici doctor --reset-settings` (#3431): the installed
+// plugin's doctor step run with that one argument, its answer printed. 🔴
+// Generic: the companion names no file and resets nothing itself.
+func ResetSettings(ctx context.Context, config Config, out io.Writer) int {
+	env := config.Env
+	if env == nil {
+		env = os.Getenv
+	}
+	err := setup.PluginDoctorStep(ctx, setup.PluginDoctorOptions{
+		Home: config.Home, Env: env, GOOS: runtime.GOOS, Out: out,
+	}, setup.ResetSettingsArg)
+	if err != nil {
+		_, _ = fmt.Fprintf(out, "  %-12s %v\n", "reset", err)
+		return ExitMiss
+	}
+	_, _ = fmt.Fprintf(out, "  %-12s %s\n", "reset", "done — the plugin answered above")
+	return ExitOK
+}

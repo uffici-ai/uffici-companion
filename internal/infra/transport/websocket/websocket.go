@@ -81,6 +81,21 @@ type Health struct {
 	// statement of the versions it supports (#2414), for `uffici doctor`.
 	// Absent while no plugin is attached.
 	Harness *HealthHarness `json:"harness,omitempty"`
+	// HarnessSettings is the settings relay's state (#3433): the revision of
+	// the latest block and the size of the last refused one — 🔴 never a key,
+	// never a value. Absent while neither happened.
+	HarnessSettings *HealthHarnessSettings `json:"harnessSettings,omitempty"`
+	// PluginVersion is the attached plugin's version as its hello named it
+	// (#3593): what tells the doctor whether a missing report means an old
+	// plugin or one that does not send it. Absent while no plugin is attached.
+	PluginVersion string `json:"pluginVersion,omitempty"`
+}
+
+// HealthHarnessSettings is what `uffici doctor` reports of the settings relay
+// (#3433). Revision is nil while no block was accepted.
+type HealthHarnessSettings struct {
+	Revision     *int `json:"revision"`
+	RefusedBytes int  `json:"refusedBytes,omitempty"`
 }
 
 // HealthDrift is a plugin's drift report as `/healthz` carries it. 🔴 No
@@ -90,6 +105,11 @@ type HealthDrift struct {
 	MCPServers  []string `json:"mcpServers"`
 	Channels    []string `json:"channels"`
 	LocalMemory []string `json:"localMemory"`
+	// Instance is a dedicated instance's drift by code (#3421); absent from a
+	// plugin with no instance. Unlike the three kinds above, `omitempty` folds
+	// "read clean" ([]) into "not sent" on /healthz deliberately: the doctor
+	// prints "none" for both, because an instance's drift is optional.
+	Instance []string `json:"instance,omitempty"`
 }
 
 // HealthHarness is the attached plugin's harness as `/healthz` reports it

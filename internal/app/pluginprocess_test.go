@@ -17,6 +17,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/logship"
 	"github.com/uffici-ai/uffici-companion/internal/pluginrun"
 	"github.com/uffici-ai/uffici-companion/internal/registry"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // 🔴 #3254 requirement 27: the plugin process's own output enters the ring
@@ -190,7 +191,7 @@ func TestAFixtureRunWaitsForAPushTheScriptOutran(t *testing.T) {
 			held <- struct{}{}
 			select {
 			case <-scriptDone:
-			case <-time.After(20 * time.Second):
+			case <-time.After(testwait.Eventually):
 			}
 		}
 	})
@@ -221,7 +222,7 @@ func runFixturePushCode(t *testing.T, tweak func(*Config)) int {
 	}
 	socket := filepath.Join(home, SocketFile)
 	logPath := filepath.Join(t.TempDir(), "plugin.jsonl")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	logSink := &syncBuffer{}
 	done := make(chan int, 1)

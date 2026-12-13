@@ -13,6 +13,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
 	wstransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/websocket"
+	"github.com/uffici-ai/uffici-companion/internal/setup"
 	"github.com/uffici-ai/uffici-companion/internal/surface"
 	"github.com/uffici-ai/uffici-companion/internal/textsafe"
 	"github.com/uffici-ai/uffici-companion/internal/transfer"
@@ -218,7 +219,7 @@ func reportRunning(ctx context.Context, config Config, health wstransport.Health
 		// exit code either.
 		say("harness", describeHarness(health.Harness))
 		// 🔴 Reported, never refused (#2406): drift changes no exit code.
-		for _, line := range describeDrift(health.Drift) {
+		for _, line := range describeDrift(health.Drift, health.PluginVersion, health.Version) {
 			say("drift", line)
 		}
 	}
@@ -226,12 +227,14 @@ func reportRunning(ctx context.Context, config Config, health wstransport.Health
 	// are held and expire as missed requests, so the report is a failure.
 	notReady := false
 	if status, err := surface.ReadPluginStatus(filepath.Join(config.Home, surface.StateDir)); err == nil && status.Reported && !status.Ready {
-		say("instance", describePluginStatus(status.Reason))
+		say("instance", describePluginStatus(status.Reason, status.Detail))
 		notReady = true
 	}
 	if logs := health.Logs; logs != nil {
 		say("log lines", describeLogs(*logs))
 	}
+	// 🔴 Reported, never refused (#3433): a revision and a size, never a value.
+	say("settings relay", describeSettingsRelay(health.HarnessSettings))
 	switch health.Doorbell {
 	case wstransport.DoorbellConnected:
 		say("doorbell", fmt.Sprintf("connected (connection %s)", health.ConnectionID))
@@ -303,28 +306,48 @@ func describeTools(tools *wstransport.HealthTools) string {
 var driftKinds = []struct {
 	label, meaning string
 	names          func(*wstransport.HealthDrift) []string
+	// optional is a kind only some plugins report: absent, it prints nothing.
+	optional bool
 }{
 	{"other MCP servers", "their tool calls never pass through Uffici",
-		func(d *wstransport.HealthDrift) []string { return d.MCPServers }},
+		func(d *wstransport.HealthDrift) []string { return d.MCPServers }, false},
 	{"other channels", "this harness also answers there, outside Uffici",
-		func(d *wstransport.HealthDrift) []string { return d.Channels }},
+		func(d *wstransport.HealthDrift) []string { return d.Channels }, false},
 	{"local memory still on", "notes no one in the organization can see or delete; uffici setup turns it off",
-		func(d *wstransport.HealthDrift) []string { return d.LocalMemory }},
+		func(d *wstransport.HealthDrift) []string { return d.LocalMemory }, false},
+	{"instance drift", "the instance differs from what setup laid out; uffici setup lays it out again",
+		func(d *wstransport.HealthDrift) []string { return d.Instance }, true},
 }
+
+// driftNotYetReported is the line for no report from a plugin as new as the
+// companion (#3636): a plugin that starts its harness on demand reports the
+// harness's drift once it has started it, so "does not report" would be false
+// after every restart.
+const driftNotYetReported = "not reported yet — the plugin reports its harness's drift once its harness has started"
 
 // describeDrift is the doctor's lines about the harness's drift from the
 // plugin policy (#1994 decision 13): one per kind present, `none` when the
 // plugin read every kind and found nothing, and `not reported` when the plugin
-// predates the report. A kind the plugin could not read says so rather than
-// reading as clean.
-func describeDrift(drift *wstransport.HealthDrift) []string {
+// sends none (yet). A kind the plugin could not read says so rather than reading as
+// clean.
+//
+// A missing report blames the plugin's age, and advises an upgrade, only when
+// the plugin is older than the companion or its version cannot be read (#3593):
+// a plugin as new as the companion that sends none would not send one after an
+// upgrade either.
+func describeDrift(drift *wstransport.HealthDrift, pluginVersion, companionVersion string) []string {
 	if drift == nil {
+		if order, ok := setup.CompareReleaseVersions(pluginVersion, companionVersion); ok && order >= 0 {
+			return []string{driftNotYetReported}
+		}
 		return []string{"not reported — the plugin predates the report; uffici upgrade brings one that does"}
 	}
 	var lines []string
 	for _, kind := range driftKinds {
 		names := kind.names(drift)
 		switch {
+		case names == nil && kind.optional:
+			continue
 		case names == nil:
 			lines = append(lines, kind.label+" not reported — the plugin could not read them")
 		case len(names) > 0:
@@ -378,15 +401,20 @@ var pluginStatusSentences = map[string]string{
 	wirepkg.StatusMachinePolicy:          "a policy on this machine overrides the harness's configuration — ask whoever manages the machine",
 	wirepkg.StatusModeRefused:            "the harness is not running in the mode the plugin set — restart the harness",
 	wirepkg.StatusConfinementUnavailable: "the harness's confinement cannot start on this machine",
-	wirepkg.StatusDrift:                  "the harness is no longer as the plugin configured it — restart the harness; the plugin's log says what changed",
+	wirepkg.StatusDrift:                  "the harness is no longer as the plugin configured it — run uffici setup again, which repairs it",
 }
 
 // describePluginStatus is the doctor's line for a plugin that reported its
-// instance cannot answer: the code and its sentence.
-func describePluginStatus(reason string) string {
+// instance cannot answer: the code, the plugin's own word for which part is at
+// fault when it named one (#3515), and the code's sentence.
+func describePluginStatus(reason, detail string) string {
 	sentence, known := pluginStatusSentences[reason]
 	if !known {
 		sentence = "the plugin's log says why"
 	}
-	return "not ready (" + reason + "): " + sentence + "; its requests are held and missed until it is"
+	code := reason
+	if detail != "" {
+		code += ": " + textsafe.Visible(detail)
+	}
+	return "not ready (" + code + "): " + sentence + "; its requests are held and missed until it is"
 }

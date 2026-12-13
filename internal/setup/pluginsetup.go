@@ -112,6 +112,7 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 		RunStep:           &PluginStep{Command: renderAll(m.Run.Command, vars), Env: renderEnvMap(m.Run.Env, vars)},
 		SignInStep:        renderStep(m.SignIn, vars),
 		DoctorStep:        renderStep(m.Doctor, vars),
+		UninstallStep:     renderStep(m.Uninstall, vars),
 		SignInCommandHint: renderAll(m.SignInCommandHint, vars),
 		RefuseHomeUnder:   m.RefuseHomeUnder.For(opts.GOOS),
 		PluginFacts:       &PluginFacts{ConfinesCommands: m.ConfinesCommands, DenyRoots: append([]string{}, m.DenyRoots...)},
@@ -144,7 +145,10 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 			say("The plugin is not signed in yet, and this run has no terminal to do it on. Sign it in later with:")
 			say("  %s", signInCommand(opts.CompanionHome, opts.DefaultHome))
 		default:
-			if err := runSignIn(ctx, record, m, staged.dir, opts.Env, opts.GOOS, *opts.SignInTerminal); err != nil {
+			var err error
+			// The sign-in owns the terminal while it runs (#3507): no progress line over it.
+			holdWhile(out, func() { err = runSignIn(ctx, record, m, staged.dir, opts.Env, opts.GOOS, *opts.SignInTerminal) })
+			if err != nil {
 				say("uffici setup: %v — sign in later with %s", err, signInCommand(opts.CompanionHome, opts.DefaultHome))
 				signInFailed = true
 			}
@@ -167,7 +171,7 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 			say("done: %s", what)
 			return nil
 		}
-		if err := installService(ctx, opts, do); err != nil {
+		if err := installService(ctx, opts, do, out); err != nil {
 			return fail(ExitFailed, "%v", err)
 		}
 	}
@@ -368,7 +372,7 @@ func installPluginVersion(ctx context.Context, s *stagedPlugin, opts Options, ou
 	case s.source == PluginSourceDir || errors.Is(err, os.ErrNotExist):
 		// A version directory is never rewritten once installed; a development
 		// folder's copy is replaced on every setup.
-		if err := mkdirPrivate(s.homes.Root); err != nil {
+		if err := mkdirPrivate(s.homes.Root, opts.CompanionHome); err != nil {
 			return err
 		}
 		staging, err := os.MkdirTemp(s.homes.Root, ".installing-")
@@ -400,7 +404,7 @@ func installPluginVersion(ctx context.Context, s *stagedPlugin, opts Options, ou
 	}
 	_, _ = fmt.Fprintf(out, "installed the plugin into %s\n", versionDir)
 	for _, dir := range []string{s.homes.DataDir, filepath.Join(s.homes.DataDir, "home"), s.homes.InstanceHome} {
-		if err := mkdirPrivate(dir); err != nil {
+		if err := mkdirPrivate(dir, opts.CompanionHome); err != nil {
 			return err
 		}
 	}

@@ -68,6 +68,36 @@ func TestMemoryStampsTheResolvedRequest(t *testing.T) {
 	}
 }
 
+// 🔴 A recall's trigger leaves only for a platform that lists `recallTrigger`
+// (#3509): an older gateway's strict recall would refuse the field and the whole
+// recall with it. Without the feature it is dropped and the recall still runs.
+func TestMemorySendsARecallsTriggerOnlyToAPlatformThatAdmitsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		features []string
+		want     string
+	}{
+		{"admitted", []string{"recallTrigger"}, "prefetch"},
+		{"not listed", []string{"reconcile"}, ""},
+		{"empty list", []string{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.double.SetPlatformFeatures(tc.features)
+			r.open(t)
+			r.ring(t)
+			if _, err := r.host.Memory(context.Background(), contracts.MemoryRecall, requestID,
+				json.RawMessage(`{"requestId":"`+requestID+`","query":"pump","trigger":"prefetch"}`)); err != nil {
+				t.Fatalf("recall: %v", err)
+			}
+			calls := r.double.MemoryCalls()
+			if len(calls) != 1 || calls[0].Trigger != tc.want {
+				t.Fatalf("the double saw %+v, want trigger %q", calls, tc.want)
+			}
+		})
+	}
+}
+
 func TestMemoryRefusesAFieldThePlatformWouldNotTakeBeforeSending(t *testing.T) {
 	r := newRig(t)
 	r.open(t)

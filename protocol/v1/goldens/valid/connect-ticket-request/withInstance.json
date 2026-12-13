@@ -1,0 +1,61 @@
+{
+	"instanceId": "d4c3b2a1-f6e5-4d7c-8b9a-0f1e2d3c4b5a",
+	"client": {
+		"name": "uffici-companion",
+		"version": "0.12.0"
+	},
+	"harness": {
+		"kind": "codex",
+		"version": "0.80.0"
+	},
+	"plugin": {
+		"version": "0.12.0"
+	},
+	"instance": {
+		"ready": false,
+		"notReadyReason": "sign_in_required",
+		"signInState": "not_signed_in",
+		"settingsInForce": {
+			"revision": 2,
+			"openAnswers": 1,
+			"lastRefused": {
+				"revision": 1,
+				"reason": "stale_revision"
+			},
+			"keys": {
+				"model": {
+					"state": "in_force",
+					"value": "gpt-6.2-sol"
+				},
+				"reasoningEffort": {
+					"state": "waiting"
+				},
+				"approvals": {
+					"state": "refused",
+					"reason": "companion_outdated",
+					"value": "never"
+				},
+				"sandbox.extraReadFolders": {
+					"state": "refused",
+					"reason": "entry_refused",
+					"entries": [
+						{
+							"index": 0,
+							"state": "in_force"
+						},
+						{
+							"index": 1,
+							"state": "refused",
+							"reason": "missing"
+						}
+					]
+				},
+				"futureKey": {
+					"state": "unknown_key"
+				}
+			}
+		},
+		"model": "gpt-6.2-sol",
+		"adapterVersion": "0.4.1"
+	}
+}

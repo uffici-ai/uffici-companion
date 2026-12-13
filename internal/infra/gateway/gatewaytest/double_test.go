@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // The double is only a pin if it REFUSES what the gateway refuses. These drive
@@ -126,7 +127,7 @@ func TestTheDoorbellDisconnectsAnythingButAnAck(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&ticket)
 	_ = resp.Body.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, d.URL()+"/v1/doorbell", &websocket.DialOptions{
 		HTTPClient: d.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + ticket.Ticket}},
@@ -229,7 +230,7 @@ func TestIsGoneNamesAConnectionAlreadyGone(t *testing.T) {
 	var ticket protocol.TicketResponse
 	_ = json.NewDecoder(resp.Body).Decode(&ticket)
 	_ = resp.Body.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, d.URL()+"/v1/doorbell", &websocket.DialOptions{
 		HTTPClient: d.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + ticket.Ticket}},
@@ -243,7 +244,7 @@ func TestIsGoneNamesAConnectionAlreadyGone(t *testing.T) {
 	}
 	// The client drops the connection; the double notices and the session ends.
 	_ = conn.CloseNow()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for d.LiveSessions() != 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the dropped session never ended")
@@ -260,5 +261,62 @@ func TestIsGoneNamesAConnectionAlreadyGone(t *testing.T) {
 	}
 	if IsGone(errors.New("other")) {
 		t.Fatal("IsGone must not excuse an unrelated error")
+	}
+}
+
+// The double SPEAKS the protocol it pins, as it refuses what the gateway refuses
+// (#3615): a ring a test asks for outside the protocol is refused at the call,
+// naming why, and never written — a companion acking an id the gateway could never
+// send is disconnected, and the next ring met the dying socket on a loaded runner.
+func TestTheDoubleRingsOnlyInsideTheProtocol(t *testing.T) {
+	d := New()
+	t.Cleanup(d.Close)
+	req, _ := http.NewRequest(http.MethodPost, d.URL()+"/v1/tickets/connect", bytes.NewBufferString(
+		`{"instanceId":"d4c3b2a1-f6e5-4d7c-8b9a-0f1e2d3c4b5a","client":{"name":"c","version":"1"},"harness":{"kind":"h","version":"1"}}`))
+	req.Header.Set("Authorization", "Bearer "+Key)
+	resp, err := d.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ticket protocol.TicketResponse
+	_ = json.NewDecoder(resp.Body).Decode(&ticket)
+	_ = resp.Body.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, d.URL()+"/v1/doorbell", &websocket.DialOptions{
+		HTTPClient: d.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + ticket.Ticket}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	if _, _, err := conn.Read(ctx); err != nil { // hello
+		t.Fatal(err)
+	}
+	ring := protocol.Ring{
+		RingID: "0b9d2f4e-3c1a-4e8b-9f7d-5a6c8e0b1d23", RequestID: "6f1c0f7a-2f0e-4f2e-9b1e-0d6a0b5c7e21",
+		ConversationID: conversation, Reason: "mentioned", Deadline: time.Now().Add(time.Minute).UTC(),
+		Cause: protocol.RingCause{EntryID: "104", Author: protocol.RingAuthor{Type: "user", ID: "m1"}},
+		Since: "0001", Through: "0004",
+	}
+	offProtocol := ring
+	offProtocol.RingID = "ring_1"
+	err = d.Ring(offProtocol)
+	if err == nil || !strings.Contains(err.Error(), "ringId") {
+		t.Fatalf("a ring id outside the protocol answered %v — want a refusal naming ringId", err)
+	}
+	// Nothing was written: the next frame the socket carries is the valid ring.
+	if err := d.Ring(ring); err != nil {
+		t.Fatalf("a ring inside the protocol: %v", err)
+	}
+	_, raw, err := conn.Read(ctx)
+	if err != nil || !strings.Contains(string(raw), ring.RingID) {
+		t.Fatalf("the socket carried %q, %v — want the valid ring only", raw, err)
+	}
+	if err := d.Cancel("req_1", "stop"); err == nil || !strings.Contains(err.Error(), "requestId") {
+		t.Fatalf("a cancel outside the protocol answered %v — want a refusal naming requestId", err)
+	}
+	if err := d.Release("conv_1", "lane_passed"); err == nil || !strings.Contains(err.Error(), "conversationId") {
+		t.Fatalf("a release outside the protocol answered %v — want a refusal naming conversationId", err)
 	}
 }

@@ -237,7 +237,9 @@ func openWithCode(
 		isClassified := errors.As(err, &classified)
 		if isClassified && classified.Class == "not_found" {
 			say("")
-			say("uffici pair: this pairing code is not valid any more — get a new command from the agent's page in the portal.")
+			// #3514: one answer covers every refusal, so the sentence names them all — a
+			// code replaced by a newer command reads as expired otherwise.
+			say("uffici pair: this pairing code is not valid any more — it was used, replaced by a newer command from the portal, or expired. Get a new command from the agent's page in the portal.")
 			return protocol.PairingResponse{}, ExitConfig
 		}
 		// An unclassified failure is the network; a classified one says itself

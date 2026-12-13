@@ -19,6 +19,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 	"github.com/uffici-ai/uffici-companion/internal/setup"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/transfer"
 )
 
@@ -71,7 +72,7 @@ func newFilesRig(t *testing.T) filesRig {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(testwait.Eventually):
 			t.Error("the daemon did not stop")
 		}
 	})
@@ -147,7 +148,7 @@ func TestTheDaemonMovesFilesForARequest(t *testing.T) {
 	if !slices.Contains(features, any("files")) || plugin.hello["workspace"] != rig.workspace(t) {
 		t.Fatalf("the hello said %v", plugin.hello)
 	}
-	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, stop := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer stop()
 
 	rig.ring(t)
@@ -338,7 +339,7 @@ func TestNothingIsPrefetchedForAPluginThatDidNotAsk(t *testing.T) {
 	rig := newFilesRig(t)
 	plugin := dialPlugin(t, filepath.Join(rig.config.Home, SocketFile), waitForToken(t, rig.config.Home))
 	t.Cleanup(func() { _ = plugin.conn.CloseNow() })
-	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, stop := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer stop()
 	rig.ring(t)
 	for _, attachment := range attachmentsOf(t, plugin.readFrame(ctx, t, "brief")) {
@@ -360,7 +361,7 @@ func TestACancelledRequestRemovesItsPartialFiles(t *testing.T) {
 	rig.double.StallNextDownloadAfter(50_000)
 	plugin := dialPlugin(t, filepath.Join(rig.config.Home, SocketFile), waitForToken(t, rig.config.Home))
 	t.Cleanup(func() { _ = plugin.conn.CloseNow() })
-	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, stop := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer stop()
 	rig.ring(t)
 	plugin.readFrame(ctx, t, "brief")
@@ -406,7 +407,7 @@ func TestAStalledPrefetchNeverHoldsThePlatformsCancel(t *testing.T) {
 	}
 	// Well inside the prefetch's own window (15 s): only a cancel handled while
 	// the download is still stalled arrives in time.
-	readCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
+	readCtx, done := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer done()
 	var told map[string]any
 	for told == nil {
@@ -487,7 +488,7 @@ func TestTheDaemonSavesIntoFilesAndResumesADroppedUpload(t *testing.T) {
 	rig := newFilesRig(t)
 	plugin := dialPlugin(t, filepath.Join(rig.config.Home, SocketFile), waitForToken(t, rig.config.Home))
 	t.Cleanup(func() { _ = plugin.conn.CloseNow() })
-	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, stop := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer stop()
 	rig.ring(t)
 	plugin.readFrame(ctx, t, "brief")

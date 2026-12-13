@@ -7,5 +7,10 @@
 		"postsPerMinute": 120,
 		"maxPostBytes": 409600
 	},
-	"platformFeatures": []
+	"platformFeatures": [
+		"recallTrigger",
+		"instanceFacts",
+		"approvals",
+		"instanceFactsFrame"
+	]
 }

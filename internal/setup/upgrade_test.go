@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // releases serves several repositories' latest releases, the API way (the
@@ -22,25 +23,66 @@ type releases struct {
 	token  string
 	latest map[string]string            // repo → version
 	assets map[string]map[string][]byte // repo → asset → body
-	t      *testing.T
+	// every published version's assets, for a tag read and the listing (#3527)
+	byVersion map[string]map[string]map[string][]byte // repo → version → asset → body
+	// assetReads counts every asset served, so a test can say nothing was downloaded.
+	assetReads int
+	// listingLimited answers the release listing as GitHub does when a
+	// network's hourly allowance is spent (#3639).
+	listingLimited bool
+	t              *testing.T
 }
 
 func newReleases(t *testing.T, token string) *releases {
 	t.Helper()
-	rs := &releases{t: t, token: token, latest: map[string]string{}, assets: map[string]map[string][]byte{}}
+	rs := &releases{t: t, token: token, latest: map[string]string{}, assets: map[string]map[string][]byte{}, byVersion: map[string]map[string]map[string][]byte{}}
 	rs.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token && token != "" {
 			http.Error(w, "auth", http.StatusNotFound)
 			return
 		}
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		// repos/uffici-ai/<repo>/releases: the listing, every version published
+		// (one page; the listing's paging is versions_test.go's).
+		if len(parts) == 4 && parts[0] == "repos" && parts[3] == "releases" {
+			if rs.listingLimited {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.Header().Set("X-RateLimit-Reset", "1797188456")
+				http.Error(w, `{"message":"API rate limit exceeded"}`, http.StatusForbidden)
+				return
+			}
+			list := []listedRelease{}
+			if r.URL.Query().Get("page") == "1" {
+				for version := range rs.byVersion[parts[2]] {
+					list = append(list, listedRelease{TagName: "v" + version, Prerelease: strings.Contains(version, "-")})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(list)
+			return
+		}
 		// repos/uffici-ai/<repo>/releases/{latest | tags/v<x> | assets/<name>}
 		if len(parts) < 5 || parts[0] != "repos" {
 			http.NotFound(w, r)
 			return
 		}
 		repo, rest := parts[2], parts[4:]
+		if rest[0] == "assets" {
+			rs.assetReads++
+		}
 		switch {
+		case rest[0] == "assets" && len(rest) == 2 && r.URL.Query().Get("v") != "":
+			if body, ok := rs.byVersion[repo][r.URL.Query().Get("v")][rest[1]]; ok {
+				_, _ = w.Write(body)
+				return
+			}
+			http.NotFound(w, r)
+		case rest[0] == "tags" && len(rest) == 2 && rs.byVersion[repo][strings.TrimPrefix(rest[1], "v")] != nil:
+			version := strings.TrimPrefix(rest[1], "v")
+			var list []map[string]string
+			for name := range rs.byVersion[repo][version] {
+				list = append(list, map[string]string{"name": name, "url": rs.URL + "/repos/uffici-ai/" + repo + "/releases/assets/" + name + "?v=" + version})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v" + version, "assets": list})
 		case rest[0] == "assets" && len(rest) == 2:
 			if body, ok := rs.assets[repo][rest[1]]; ok {
 				_, _ = w.Write(body)
@@ -79,13 +121,17 @@ func (rs *releases) publish(repo, version string, assets map[string][]byte) {
 	// Signed as the repository's release workflow signs it, at this tag (#3118).
 	all[ChecksumsFile+BundleSuffix] = signBundle(rs.t, ReleaseIdentity(repo, version), all[ChecksumsFile])
 	rs.latest[repo], rs.assets[repo] = version, all
+	if rs.byVersion[repo] == nil {
+		rs.byVersion[repo] = map[string]map[string][]byte{}
+	}
+	rs.byVersion[repo][version] = all
 }
 
 func (rs *releases) release(repo, version string) Release {
 	// The API path serves both with and without a token here; a public
 	// repository's assets would come from the web origin, which Fetch picks
 	// only without a token — so the rig always carries one.
-	return Release{Owner: "uffici-ai", Repo: repo, Version: version, Token: rs.token, BaseURL: rs.URL, APIURL: rs.URL, Client: rs.Client(), Verifier: testVerifier(rs.t)}
+	return Release{Owner: "uffici-ai", Repo: repo, Version: version, Token: rs.token, BaseURL: rs.URL, APIURL: rs.URL, Client: rs.Client(), Verifier: testVerifier(rs.t), ListingRetryDelay: time.Millisecond}
 }
 
 // companionArchive is a release archive with `uffici` at its top level.
@@ -380,25 +426,34 @@ func TestUpgradeWithoutARestartCommandPrintsTheManifestsSentence(t *testing.T) {
 	}
 }
 
-func TestUpgradeRefusesADowngradeUnlessPinned(t *testing.T) {
-	for name, current := range map[string]string{"a newer release": "0.6.0", "a development build": "0.0.0-dev"} {
-		t.Run(name, func(t *testing.T) {
-			r := newUpgradeRig(t, current, "0.5.0")
-			r.publishBoth(t, "0.5.0", true)
-			if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig {
-				t.Fatalf("exit %d:\n%s", code, r.out)
-			}
-			if r.binary(t) != "old binary" || len(r.execs) != 0 {
-				t.Fatal("a refused downgrade replaced the binary")
-			}
-			r.opts.Version = "0.5.0"
-			r.out.Reset()
-			Upgrade(context.Background(), r.opts, r.out)
-			if r.binary(t) != "new binary 0.5.0" {
-				t.Fatalf("a pinned version was not installed:\n%s", r.out)
-			}
-		})
-	}
+// #3527: a release newer than the latest stable one stays, named or not; a
+// development build is replaced only by naming the release to install.
+func TestUpgradeNeverMovesDownAndReplacesADevBuildByName(t *testing.T) {
+	t.Run("a newer release", func(t *testing.T) {
+		r := newUpgradeRig(t, "0.6.0", "0.5.0")
+		r.publishBoth(t, "0.5.0", true)
+		if code := Upgrade(context.Background(), r.opts, r.out); code != ExitOK || r.binary(t) != "old binary" || len(r.execs) != 0 {
+			t.Fatalf("exit %d, binary %q:\n%s", code, r.binary(t), r.out)
+		}
+		r.opts.Version = "0.5.0"
+		r.out.Reset()
+		if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig || r.binary(t) != "old binary" {
+			t.Fatalf("a named older version moved it (exit %d):\n%s", code, r.out)
+		}
+	})
+	t.Run("a development build", func(t *testing.T) {
+		r := newUpgradeRig(t, "0.0.0-dev", "0.5.0")
+		r.publishBoth(t, "0.5.0", true)
+		if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig || r.binary(t) != "old binary" {
+			t.Fatalf("exit %d:\n%s", code, r.out)
+		}
+		r.opts.Version = "0.5.0"
+		r.out.Reset()
+		Upgrade(context.Background(), r.opts, r.out)
+		if r.binary(t) != "new binary 0.5.0" {
+			t.Fatalf("a named release did not replace the development build:\n%s", r.out)
+		}
+	})
 }
 
 func TestUpgradeDryRunPerformsNothing(t *testing.T) {
@@ -509,11 +564,13 @@ func TestUpgradeRefusalsAlongTheWay(t *testing.T) {
 		t.Fatal("an archive without uffici was read")
 	}
 	r := newUpgradeRig(t, "0.4.0", "0.4.0")
-	if _, err := targetVersion(context.Background(), r.opts, CompanionRepo, "latest-please", ""); err == nil {
+	if _, err := targetVersion(context.Background(), r.opts, CompanionRepo, "latest-please"); err == nil {
 		t.Fatal("a malformed pin was accepted")
 	}
-	// No release published: the latest cannot be read, and the run says so.
-	if code := Upgrade(context.Background(), r.opts, r.out); code != ExitFailed {
+	// No stable release published (#3527): nothing to install, said by name, and
+	// never a fallback to a prerelease.
+	if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig ||
+		!strings.Contains(r.out.String(), "no stable release of uffici-companion exists yet, or UFFICI_GITHUB_TOKEN cannot read it — check the token, or name the build to install with --version <v> (uffici upgrade, uffici setup or the installer), or UFFICI_VERSION=<v> in front of the installer") {
 		t.Fatalf("exit %d with no release:\n%s", code, r.out)
 	}
 	r.rs.latest[CompanionRepo] = "not-a-tag"
@@ -846,7 +903,8 @@ func TestParseRestartChoice(t *testing.T) {
 // flags; handing them over would make its flag parser refuse the run after the
 // swap, and every re-run with them (#2278 review).
 func TestUpgradeNeverHandsTheRestartFlagsToABinaryThatLacksThem(t *testing.T) {
-	r := newUpgradeRig(t, "0.6.0", "0.6.0")
+	// A forward move to a release older than the flags (0.6.0).
+	r := newUpgradeRig(t, "0.4.0", "0.4.0")
 	r.publishBoth(t, "0.5.0", true)
 	r.opts.Version, r.opts.PluginVersion, r.opts.RestartHarness = "0.5.0", "0.5.0", RestartYes
 	code := Upgrade(context.Background(), r.opts, r.out)
@@ -1058,5 +1116,82 @@ func TestUpgradeRestartFlagWithNoTerminalSaysTheSentenceOnce(t *testing.T) {
 	}
 	if !strings.Contains(out, "Until hermes restarts it keeps running plugin 0.4.0") {
 		t.Fatalf("the pending paragraph is missing:\n%s", out)
+	}
+}
+
+// 🔴 #3542: a harness tool missing from this shell's PATH is refused BEFORE the
+// companion moves — from the installed plugin's manifest — never after the swap
+// and the restart, which left a new companion beside the old plugin.
+func TestUpgradeRefusesAMissingHarnessToolBeforeTheCompanionMoves(t *testing.T) {
+	r := newUpgradeRig(t, "0.4.0", "0.4.0")
+	r.publishBoth(t, "0.5.0", true)
+	r.opts.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+	before, err := os.ReadFile(filepath.Join(r.opts.CompanionHome, RecordFile))
+	must(t, err)
+
+	if code := Upgrade(context.Background(), r.opts, r.out); code != ExitConfig {
+		t.Fatalf("exit %d:\n%s", code, r.out)
+	}
+	for _, want := range []string{"hermes is not on the PATH", "the companion stays 0.4.0; nothing was downloaded or changed"} {
+		if !strings.Contains(r.out.String(), want) {
+			t.Errorf("want %q in:\n%s", want, r.out)
+		}
+	}
+	if r.binary(t) != "old binary" || len(r.execs) != 0 || len(r.runner.calls) != 0 || r.rs.assetReads != 0 {
+		t.Fatalf("the refusal changed something: binary %q, %d execs, %d commands, %d downloads", r.binary(t), len(r.execs), len(r.runner.calls), r.rs.assetReads)
+	}
+	if after, _ := os.ReadFile(filepath.Join(r.opts.CompanionHome, RecordFile)); !bytes.Equal(before, after) {
+		t.Fatalf("the record changed:\n%s", after)
+	}
+
+	// A plugin that does not move needs nothing of the harness: the companion
+	// alone moves, as before.
+	alone := newUpgradeRig(t, "0.4.0", "0.5.0")
+	alone.publishBoth(t, "0.5.0", true)
+	alone.opts.LookPath = r.opts.LookPath
+	if code := Upgrade(context.Background(), alone.opts, alone.out); code != ExitFailed || len(alone.execs) != 1 {
+		t.Fatalf("a companion-only upgrade was refused: exit %d, %d execs:\n%s", code, len(alone.execs), alone.out)
+	}
+}
+
+// The preflight reads only what the running binary can: no installed plugin, or
+// a manifest it no longer parses, is no refusal — the new binary checks the
+// release it installs.
+func TestPluginPreflightGoesByTheInstalledPlugin(t *testing.T) {
+	missing := func(string) (string, error) { return "", errors.New("not found") }
+	env := func(string) string { return "" }
+	home := t.TempDir()
+	record := Record{Harness: "hermes", HarnessHome: home, PluginDir: "plugins/uffici-for-hermes"}
+	if err := pluginPreflight(record, "", env, home, missing); err != nil {
+		t.Fatalf("no installed plugin refused: %v", err)
+	}
+	dir := filepath.Join(home, "plugins", "uffici-for-hermes")
+	must(t, os.MkdirAll(dir, 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, ManifestFile), []byte(`{"unknown": true}`), 0o644))
+	if err := pluginPreflight(record, "", env, home, missing); err != nil {
+		t.Fatalf("an unreadable manifest refused: %v", err)
+	}
+	must(t, os.WriteFile(filepath.Join(dir, ManifestFile), mustJSON(t, pluginManifest("0.4.0", false)), 0o644))
+	if err := pluginPreflight(record, "", env, home, missing); err == nil || !strings.Contains(err.Error(), "hermes is not on the PATH") {
+		t.Fatalf("a missing tool passed: %v", err)
+	}
+	if err := pluginPreflight(record, "relative/home", env, home, missing); err == nil || !strings.Contains(err.Error(), "not an absolute path") {
+		t.Fatalf("a relative home passed: %v", err)
+	}
+	found := func(string) (string, error) { return "/usr/bin/hermes", nil }
+	if err := pluginPreflight(record, "", env, home, found); err != nil {
+		t.Fatalf("a ready harness refused: %v", err)
+	}
+
+	// A plugin that is its own process: every recorded tool still where setup found it.
+	tool := filepath.Join(home, "kit")
+	must(t, os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755))
+	process := Record{ManifestVersion: 2, Plugin: "acp-codex", Requires: []RecordedTool{{Tool: "kit", Path: tool}}}
+	if err := pluginPreflight(process, "", env, home, missing); err != nil {
+		t.Fatalf("a recorded tool in place refused: %v", err)
+	}
+	must(t, os.Remove(tool))
+	if err := pluginPreflight(process, "", env, home, missing); err == nil || !strings.Contains(err.Error(), "kit is gone from") {
+		t.Fatalf("a gone tool passed: %v", err)
 	}
 }

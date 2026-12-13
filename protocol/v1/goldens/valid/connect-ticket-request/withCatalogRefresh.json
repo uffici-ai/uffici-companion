@@ -1,0 +1,28 @@
+{
+	"instanceId": "d4c3b2a1-f6e5-4d7c-8b9a-0f1e2d3c4b5a",
+	"client": {
+		"name": "uffici-companion",
+		"version": "0.13.0"
+	},
+	"harness": {
+		"kind": "codex",
+		"version": "0.80.0"
+	},
+	"instance": {
+		"adapterVersion": "0.4.1",
+		"models": [
+			{
+				"id": "gpt-6.2-sol",
+				"efforts": [
+					"low",
+					"medium",
+					"high"
+				]
+			}
+		],
+		"catalogRefresh": {
+			"answered": 7,
+			"changed": true
+		}
+	}
+}

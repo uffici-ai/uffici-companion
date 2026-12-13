@@ -23,6 +23,13 @@
 			"type": "integer",
 			"minimum": 1250,
 			"maximum": 10000
+		},
+		"trigger": {
+			"type": "string",
+			"enum": [
+				"prefetch",
+				"model"
+			]
 		}
 	},
 	"required": [

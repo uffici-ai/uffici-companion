@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // start runs script in a group of its own and reaps it when it ends.
@@ -29,7 +31,7 @@ func TestStopTerminatesAGroupThatListens(t *testing.T) {
 	if !Alive(pgid) {
 		t.Fatal("the group is not alive")
 	}
-	if killed := Stop(context.Background(), pgid, 5*time.Second); killed {
+	if killed := Stop(context.Background(), pgid, testwait.Eventually); killed {
 		t.Errorf("a group that ends on SIGTERM was killed")
 	}
 	if Alive(pgid) {

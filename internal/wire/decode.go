@@ -209,6 +209,10 @@ func Decode(raw []byte, dir Direction) (any, error) {
 		target = &Call{}
 	case "result":
 		target = &Result{}
+	case "settings":
+		target = &Settings{}
+	case "refresh":
+		target = &Refresh{}
 	default:
 		return nil, &CloseError{Reason: ReasonMalformedFrame, Detail: "unknown frame type"}
 	}

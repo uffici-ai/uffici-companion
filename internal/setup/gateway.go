@@ -96,8 +96,8 @@ func (r Release) GatewayVersion(ctx context.Context, gatewayURL string) (Gateway
 	return out, nil
 }
 
-// releaseChoice is the version a run installs when nothing is pinned: the one
-// the gateway names, or — empty — the latest release, with why.
+// releaseChoice is what the agents gateway answered: the version its cell runs,
+// told to the person and never installed by it (#3527).
 type releaseChoice struct {
 	gateway string
 	release GatewayRelease
@@ -110,32 +110,25 @@ func askGateway(ctx context.Context, ask func(context.Context, string) (GatewayR
 	return releaseChoice{gateway: gatewayURL, release: release, err: err}
 }
 
-// version is the gateway's version, or empty for the latest release.
-func (c releaseChoice) version() string {
-	if c.err != nil {
-		return ""
-	}
-	return c.release.Version
-}
-
-// Line is the ONE line naming which path chose the version, and why.
+// Line is the ONE line saying what the agents gateway runs — information only
+// (#3527): no version named is the latest stable release, whatever it runs.
 func (c releaseChoice) Line() string {
 	switch {
 	case c.err != nil:
-		return fmt.Sprintf("version: the latest release — the agents gateway %s %v", c.gateway, c.err)
+		return fmt.Sprintf("the agents gateway %s %v", c.gateway, c.err)
 	case c.release.Version == "":
-		return fmt.Sprintf("version: the latest release — the agents gateway %s (channel %s) names no version", c.gateway, c.release.Channel)
+		return fmt.Sprintf("the agents gateway %s (channel %s) names no version", c.gateway, c.release.Channel)
 	}
-	return fmt.Sprintf("version: %s, named by the agents gateway %s (channel %s)", c.release.Version, c.gateway, c.release.Channel)
+	return fmt.Sprintf("the agents gateway %s runs %s (channel %s); with no version named, upgrade takes the latest stable release", c.gateway, c.release.Version, c.release.Channel)
 }
 
-// DescribeGatewayRelease is the doctor's line for what the gateway names.
+// DescribeGatewayRelease is the doctor's line for what the gateway runs.
 func DescribeGatewayRelease(release GatewayRelease, err error) string {
 	switch {
 	case err != nil:
-		return fmt.Sprintf("the agents gateway %v — upgrades take the latest release", err)
+		return fmt.Sprintf("the agents gateway %v", err)
 	case release.Version == "":
-		return fmt.Sprintf("channel %s, no version named — upgrades take the latest release", release.Channel)
+		return fmt.Sprintf("channel %s, no version named", release.Channel)
 	}
-	return fmt.Sprintf("channel %s, version %s", release.Channel, release.Version)
+	return fmt.Sprintf("channel %s, version %s — upgrades take the latest stable release unless a version is named", release.Channel, release.Version)
 }

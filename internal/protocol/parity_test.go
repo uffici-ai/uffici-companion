@@ -176,7 +176,12 @@ func compare(t *testing.T, path string, typ reflect.Type, node *schemaNode) erro
 func TestEveryStructMatchesItsSchema(t *testing.T) {
 	cases := map[string]any{
 		"ack":                          Ack{},
+		"facts":                        Facts{},
 		"cancel":                       Cancel{},
+		"approval-claim-response":      ApprovalClaimResponse{},
+		"approval-open-request":        ApprovalOpenRequest{},
+		"approval-open-response":       ApprovalOpenResponse{},
+		"approval-read-response":       ApprovalReadResponse{},
 		"close-request":                CloseRequest{},
 		"close-response":               CloseResponse{},
 		"connect-ticket-request":       ConnectTicketRequest{},
@@ -211,6 +216,8 @@ func TestEveryStructMatchesItsSchema(t *testing.T) {
 		"post-response":                PostResponse{},
 		"read-response":                ReadResponse{},
 		"release":                      Release{},
+		"settings":                     Settings{},
+		"refresh":                      Refresh{},
 		"release-response":             ReleaseResponse{},
 		"ring":                         Ring{},
 		"ticket-response":              TicketResponse{},

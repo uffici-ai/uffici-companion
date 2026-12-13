@@ -1,0 +1,88 @@
+{
+	"$id": "https://uffici.ai/schemas/agents/v1/approval-read-response.schema.json",
+	"title": "approval-read-response",
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"oneOf": [
+		{
+			"type": "object",
+			"properties": {
+				"state": {
+					"type": "string",
+					"const": "usable"
+				},
+				"action": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"state",
+				"action"
+			]
+		},
+		{
+			"type": "object",
+			"properties": {
+				"state": {
+					"type": "string",
+					"const": "pending"
+				}
+			},
+			"required": [
+				"state"
+			],
+			"additionalProperties": false
+		},
+		{
+			"type": "object",
+			"properties": {
+				"state": {
+					"type": "string",
+					"const": "consumed"
+				}
+			},
+			"required": [
+				"state"
+			],
+			"additionalProperties": false
+		},
+		{
+			"type": "object",
+			"properties": {
+				"state": {
+					"type": "string",
+					"const": "expired"
+				}
+			},
+			"required": [
+				"state"
+			],
+			"additionalProperties": false
+		},
+		{
+			"type": "object",
+			"properties": {
+				"state": {
+					"type": "string",
+					"const": "denied"
+				}
+			},
+			"required": [
+				"state"
+			],
+			"additionalProperties": false
+		},
+		{
+			"type": "object",
+			"properties": {
+				"state": {
+					"type": "string",
+					"const": "not_found"
+				}
+			},
+			"required": [
+				"state"
+			],
+			"additionalProperties": false
+		}
+	]
+}

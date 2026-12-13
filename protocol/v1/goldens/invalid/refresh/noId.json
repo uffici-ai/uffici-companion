@@ -1,0 +1,7 @@
+{
+	"reason": "a refresh names the id the machine's answer carries (#3606)",
+	"value": {
+		"type": "refresh",
+		"v": 1
+	}
+}

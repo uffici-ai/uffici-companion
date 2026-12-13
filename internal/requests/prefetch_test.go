@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // withAttachment seeds the rig's conversation with an entry carrying an
@@ -97,7 +98,7 @@ func TestAStalledPrefetchHoldsNothingAndACancelEndsIt(t *testing.T) {
 	<-started
 	select {
 	case <-returned:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("the ring's delivery waited on the prefetch")
 	}
 	// The cancel arrives through the same doorbell, the way the platform's does.
@@ -106,7 +107,7 @@ func TestAStalledPrefetchHoldsNothingAndACancelEndsIt(t *testing.T) {
 	}
 	select {
 	case <-ended:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("the cancel did not end the prefetch")
 	}
 	r.manager.background.Wait()

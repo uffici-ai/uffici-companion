@@ -47,9 +47,31 @@ const (
 	OpFilesFolder = "files.folder"
 )
 
+// The machine's housekeeping (#3427): two call ops, served only together. Neither
+// is bound to a request: `conversations.status` relays Uffici's answer unread, and
+// `files.remove_folder` removes one conversation's folder only on Uffici's own
+// `purged` or `left`, asked by the companion itself.
+const (
+	OpConversationsStatus = "conversations.status"
+	OpFilesRemoveFolder   = "files.remove_folder"
+)
+
+// A person's approval for the harness's own command (#3416): three call ops,
+// served only together, each bound to a request this companion delivered.
+const (
+	OpApprovalsOpen  = "approvals.open"
+	OpApprovalsRead  = "approvals.read"
+	OpApprovalsClaim = "approvals.claim"
+)
+
 // OpStatusReport is the plugin's statement that its harness instance can, or
 // cannot, answer (#3255). Served by the surface itself.
 const OpStatusReport = "status.report"
+
+// OpInstanceReport is the plugin's report of its instance's sign-in state and
+// the harness settings in force (#3432), relayed unread on the connect facts.
+// Served by the surface itself.
+const OpInstanceReport = "instance.report"
 
 // The closed reasons a `status.report {ready: false}` carries (#3255): what is
 // wrong with the INSTANCE, never with one turn, and none names a harness.

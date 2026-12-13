@@ -1,0 +1,7 @@
+{
+	"reason": "🔴 the command's text rides a granted claim only — never a repeat (#3416)",
+	"value": {
+		"state": "consumed",
+		"action": "npm install --save-dev vitest"
+	}
+}

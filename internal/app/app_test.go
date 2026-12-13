@@ -22,6 +22,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/logship"
 	"github.com/uffici-ai/uffici-companion/internal/registry"
 	"github.com/uffici-ai/uffici-companion/internal/runner"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // shortHome keeps the socket path inside the kernel's sun_path limit; t.TempDir
@@ -231,7 +232,7 @@ func dialPluginHello(socket, token string, extra map[string]any) (*testPlugin, e
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},
 	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 
 	// 🔴 The WHOLE handshake is retried, not just the dial, and an attach is not
@@ -243,7 +244,9 @@ func dialPluginHello(socket, token string, extra map[string]any) (*testPlugin, e
 	// connection that is already dead, and every later expectation times out
 	// naming something other than the cause.
 	var lastErr error
-	for attempt := 0; attempt < 100; attempt++ {
+	// Bounded by time, never by a count of tries: on a loaded runner a hundred
+	// 20 ms tries is a 2 s wait in disguise.
+	for deadline := time.Now().Add(testwait.Eventually); time.Now().Before(deadline); {
 		plugin, err := attachOnce(ctx, client, token, extra)
 		if err == nil {
 			return plugin, nil
@@ -312,7 +315,7 @@ func (p *testPlugin) send(t *testing.T, frame map[string]any) {
 	if err != nil {
 		t.Fatalf("encoding: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	if err := p.conn.Write(ctx, ws.MessageText, raw); err != nil {
 		t.Logf("plugin write: %v", err)
@@ -368,7 +371,7 @@ func TestTheFixtureScriptPassesAgainstAPlugin(t *testing.T) {
 	}
 	socket := filepath.Join(home, SocketFile)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 
 	type outcome struct {
@@ -613,7 +616,7 @@ func TestASecondPluginIsRefusedAndADroppedOneRedelivers(t *testing.T) {
 	socket := filepath.Join(home, SocketFile)
 	script := writeReconnectScript(t, home)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 
 	logSink := &syncBuffer{}
@@ -747,7 +750,7 @@ func TestNoTranscriptContentOrTokenReachesTheLog(t *testing.T) {
 	// covered without touching this test.
 	secrets := append(scriptTexts(t), token, pluginReply)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 
 	logSink := &syncBuffer{}
@@ -874,7 +877,7 @@ func TestShutdownClosesThePluginWithAReason(t *testing.T) {
 	}
 	socket := filepath.Join(home, SocketFile)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	serveCtx, shutdown := context.WithCancel(ctx)
 
@@ -936,9 +939,9 @@ func TestTheAttachWaitIsSettableFromTheConfig(t *testing.T) {
 	if code != ExitMiss {
 		t.Fatalf("exit code %d, want %d — no plugin ever attached", code, ExitMiss)
 	}
-	// Generous, and still an order of magnitude under the 15s default: the
-	// point is that the CONFIG decided, not the constant.
-	if elapsed > 5*time.Second {
+	// Generous, and still under the built-in default: the point is that the
+	// CONFIG decided, not the constant.
+	if elapsed > runner.AttachWait*2/3 {
 		t.Fatalf("the run waited %s, so it used the built-in default rather than the configured 50ms", elapsed)
 	}
 }

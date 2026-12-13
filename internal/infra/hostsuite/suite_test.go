@@ -22,6 +22,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
 	"github.com/uffici-ai/uffici-companion/internal/infra/memory"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // suiteToolAnswer is what every subject's seeded tool answers. The URN is
@@ -78,7 +79,7 @@ func fixtureSubject(t *testing.T) hosttest.Subject {
 		},
 		Steps: []fixture.Step{{
 			Step: "ring", Conversation: "seeded", Reason: "mentioned",
-			CauseEntry: "e4", ThroughCursor: hosttest.SeedThrough,
+			CauseEntry: "104", ThroughCursor: hosttest.SeedThrough,
 		}},
 	}
 	host, err := fixture.New(script)
@@ -98,6 +99,11 @@ func fixtureSubject(t *testing.T) hosttest.Subject {
 		SetConversationStatus: host.SetConversationStatus,
 		RefuseStatuses:        func() { host.RefuseStatuses(true) },
 		SetPlatformFeatures:   host.SetPlatformFeatures,
+		SetHarnessSettings:    host.SetHarnessSettings,
+		SendCatalogRefresh:    host.SendCatalogRefresh,
+		Approvals: hosttest.ApprovalControls{
+			Answer: host.AnswerApproval, Expire: host.ExpireApproval, RefuseNext: host.RefuseNextApproval,
+		},
 	}
 }
 
@@ -130,6 +136,11 @@ func memorySubject(t *testing.T) hosttest.Subject {
 		SetConversationStatus: host.SetConversationStatus,
 		RefuseStatuses:        func() { host.RefuseStatuses(errors.New("no answer")) },
 		SetPlatformFeatures:   host.SetPlatformFeatures,
+		SetHarnessSettings:    host.SetHarnessSettings,
+		SendCatalogRefresh:    host.SendCatalogRefresh,
+		Approvals: hosttest.ApprovalControls{
+			Answer: host.AnswerApproval, Expire: host.ExpireApproval, RefuseNext: host.RefuseNextApproval,
+		},
 	}
 }
 
@@ -221,16 +232,49 @@ func gatewaySubject(t *testing.T) hosttest.Subject {
 		},
 		SetPlatformFeatures: double.SetPlatformFeatures,
 		AwaitConnected: func() error {
-			if !eventually(double.Connected) {
+			// The host's own word, not the double's: after a claim closes, the
+			// double may still count the old socket as live for a moment.
+			if !eventually(func() bool { connected, _ := host.DoorbellState(); return connected }) {
 				return fmt.Errorf("the doorbell never connected to the double")
 			}
 			return nil
 		},
+		SetHarnessSettings: func(revision int, settings json.RawMessage) error {
+			return gatewaySettings(double, revision, settings)
+		},
+		SendCatalogRefresh: double.SendRefresh,
+		Approvals: hosttest.ApprovalControls{
+			Answer: double.AnswerApproval, Expire: double.ExpireApproval, RefuseNext: double.RefuseNextApproval,
+		},
 	}
 }
 
+// gatewaySuiteAgent is the agent the double relays harness settings for.
+const gatewaySuiteAgent = "e2a7f46c-aa42-48ec-ae37-a63815f4a700"
+
+// gatewaySettings plays the gateway relaying a block (#3433): later hellos
+// carry it, and the open doorbell gets a `settings` frame. A block outside the
+// protocol is sent raw, as a gateway that broke its own protocol would.
+func gatewaySettings(double *gatewaytest.Double, revision int, settings json.RawMessage) error {
+	block := protocol.HarnessSettings{
+		AgentID: gatewaySuiteAgent, OrganizationID: double.Organization(), Revision: revision, Settings: settings,
+	}
+	if err := double.SendSettings(block); err == nil {
+		double.SetHarnessSettings(&block)
+		return nil
+	}
+	raw, err := json.Marshal(map[string]any{
+		"type": "settings", "v": 1, "agentId": block.AgentID, "organizationId": block.OrganizationID,
+		"revision": revision, "settings": settings,
+	})
+	if err != nil {
+		return err
+	}
+	return double.SendFrame(raw)
+}
+
 func eventually(condition func() bool) bool {
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for time.Now().Before(deadline) {
 		if condition() {
 			return true

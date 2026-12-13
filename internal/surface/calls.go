@@ -71,6 +71,12 @@ func (s *Surface) startCall(callCtx context.Context, connID string, sink *frameS
 		s.answerCall(callCtx, connID, sink, call, requestBytes, 0, payload, err)
 		return
 	}
+	if call.Op == wire.OpInstanceReport {
+		// Inline too (#3432): a report is never applied after a later one.
+		payload, err := s.serveInstanceReport(call.Payload)
+		s.answerCall(callCtx, connID, sink, call, requestBytes, 0, payload, err)
+		return
+	}
 	handler, served := s.calls[call.Op]
 	if !served {
 		// An answer, never a close: the connection and every other call on it stay up.

@@ -21,6 +21,7 @@
 package contracts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -261,7 +262,37 @@ type Handlers struct {
 	// Optional. An error holds every later frame, in order, until it passes on a
 	// later connection; the context's error ends delivery.
 	BeforeRings func(ctx context.Context) error
+	// OnHarnessSettings hands on the agent's harness settings block (#3433).
+	// Optional: a nil handler drops it, as OnRelease. Called for each accepted
+	// block whose revision or organization differs from the last one this host
+	// delivered, across connections: a reconnect that brings the same block
+	// delivers nothing. 🔴 The block is never read, logged or written to disk.
+	OnHarnessSettings func(HarnessSettings)
+	// OnCatalogRefresh hands on a person's ask that the machine read its
+	// harness's model catalog again (#3606): the ask's id, once per `refresh`
+	// frame, never deduplicated and never replayed by a reconnect. Optional: a
+	// nil handler drops it. The id is the only thing ever logged of it.
+	OnCatalogRefresh func(refreshID int64)
+	// OnPlatformFeatures says the platform's feature list changed on the open
+	// doorbell (#3432) — the list as PlatformFeatures now answers it. Optional:
+	// a nil handler drops it. The companion re-reads what it sets through
+	// SetConnectFacts, which depends on the list.
+	OnPlatformFeatures func(features []string)
 }
+
+// HarnessSettings is the agent's harness settings block as the platform relays
+// it (#3433): the two ids, opaque; the revision; and the settings object,
+// which the companion never reads — the plugin does (#3431).
+type HarnessSettings struct {
+	AgentID        string
+	OrganizationID string
+	Revision       int
+	Settings       json.RawMessage
+}
+
+// HarnessSettingsMaxBytes bounds the serialized `settings` field (#3433): a
+// larger block is refused, and the previous one stays.
+const HarnessSettingsMaxBytes = 16 << 10
 
 // DoorbellClaim is one open doorbell connection. Closing it stops delivery.
 type DoorbellClaim interface {
@@ -330,6 +361,32 @@ type AgentsHost interface {
 	// content. A request never rung is ErrUnknownRequest, before anything is sent.
 	Memory(ctx context.Context, op MemoryOp, requestID string, body json.RawMessage) (json.RawMessage, error)
 
+	// OpenApproval asks a person to approve the harness's own command, on a
+	// request this companion was rung for (#3416). kind is the approval kind
+	// (ApprovalKindHarnessCommand); action is the command's text. The answer is
+	// the platform's, one of three states: ApprovalOpened (a new approval, its id
+	// and the sentence the agent relays), ApprovalAlreadyOpen (one is still
+	// pending in this conversation — its id, whether it is the same action, the
+	// sentence) or ApprovalRefused (a class and the sentence). 🔴 The request it
+	// is bound to is ALWAYS the argument; a request never rung is
+	// ErrUnknownRequest, before anything is sent. Never sent twice once it may
+	// have reached the platform. 🔴 action is tenant content: never logged — a
+	// log line carries ids, the state and the action's length.
+	OpenApproval(ctx context.Context, requestID, kind, action string) (ApprovalOpen, error)
+
+	// ApprovalVerdicts reads (claim false) or claims (claim true) an approval
+	// the asking agent opened in this conversation, on ANY request of this agent
+	// this companion was rung for there (#3416). The read changes nothing and
+	// answers ApprovalUsable with the approved action, or a state alone
+	// (pending, consumed, expired, denied, not_found). The claim is the moment
+	// of use: it answers ApprovalGranted with the action EXACTLY ONCE — a repeat,
+	// from any request, is ApprovalConsumed — or ApprovalRefused with a class
+	// (terms_overdue, approvals_off) and the sentence, or a state alone. 🔴 A
+	// claim is never sent twice once it may have reached the platform; a request
+	// never rung is ErrUnknownRequest, before anything is sent. The action is
+	// tenant content and never logged.
+	ApprovalVerdicts(ctx context.Context, requestID, approvalID string, claim bool) (ApprovalVerdict, error)
+
 	// CloseRequest closes a request with its outcome, and an error class when
 	// the outcome is an error.
 	CloseRequest(ctx context.Context, requestID string, outcome Outcome, errorClass string) error
@@ -357,6 +414,11 @@ type AgentsHost interface {
 	// copy kept from an earlier run; known is false until either. A list the
 	// companion does not understand is carried, never branched on.
 	PlatformFeatures() (features []string, known bool)
+
+	// HarnessSettings is the latest harness settings block this host accepted
+	// (#3433), kept across doorbell reconnects; known is false until the first
+	// one arrived. A refused block never replaces it.
+	HarnessSettings() (settings HarnessSettings, known bool)
 
 	// Close releases the host's resources.
 	Close() error
@@ -402,9 +464,54 @@ const ConversationStatusMaxIDs = 200
 var ErrTooManyConversations = errors.New("at most 200 conversations may be asked about in one call")
 
 // ConnectFacts is what a connect-ticket request carries beyond the host's
-// construction-time fields (#3420). It has no field yet: #3432 adds the
-// instance's facts and fills them.
-type ConnectFacts struct{}
+// construction-time fields (#3420).
+type ConnectFacts struct {
+	// Instance is the dedicated instance's facts (#3432), built from the
+	// surface's InstanceFacts() and nothing else, and set only while the
+	// platform's features name FeatureInstanceFacts; nil sends none.
+	Instance *InstanceFacts
+}
+
+// FeatureInstanceFacts is the platform feature that says the connect ticket
+// takes the instance's facts (#3432).
+const FeatureInstanceFacts = "instanceFacts"
+
+// InstanceFacts is what the companion relays of its instance (#3432) — never
+// read or branched on here. Ready and NotReadyReason are the plugin's status;
+// SignInState and SettingsInForce its last `instance.report`; Model and
+// AdapterVersion its hello. 🔴 States, reasons and indexes only: never a path,
+// an account or a token.
+type InstanceFacts struct {
+	Ready          *bool
+	NotReadyReason string
+	SignInState    string
+	// SettingsInForce is the report's object as the plugin sent it, already
+	// checked against the local wire's schema; nil when it sent none.
+	SettingsInForce json.RawMessage
+	Model           string
+	AdapterVersion  string
+	// Models is the report's model catalog as the plugin sent it (#3605),
+	// already checked against the local wire's schema; nil when it sent none.
+	// 🔴 Relayed, never read: the companion learns nothing about models.
+	Models json.RawMessage
+	// CatalogRefresh is the report's `{answered}` as the plugin sent it
+	// (#3606), nil when it sent none. 🔴 Relayed, never read.
+	CatalogRefresh json.RawMessage
+}
+
+// Equal reports whether two facts say the same thing — what decides that a
+// report changed nothing (#3432).
+func (f *InstanceFacts) Equal(other *InstanceFacts) bool {
+	if f == nil || other == nil {
+		return f == nil && other == nil
+	}
+	sameReady := (f.Ready == nil && other.Ready == nil) ||
+		(f.Ready != nil && other.Ready != nil && *f.Ready == *other.Ready)
+	return sameReady && f.NotReadyReason == other.NotReadyReason && f.SignInState == other.SignInState &&
+		bytes.Equal(f.SettingsInForce, other.SettingsInForce) && f.Model == other.Model &&
+		f.AdapterVersion == other.AdapterVersion && bytes.Equal(f.Models, other.Models) &&
+		bytes.Equal(f.CatalogRefresh, other.CatalogRefresh)
+}
 
 // ClassifiedError is a host failure with decision 32's two halves: a class for
 // the machine and an instruction the agent relays to the person. A host
@@ -485,3 +592,46 @@ var MemoryOps = []MemoryOp{MemoryRecall, MemoryRemember, MemoryForget, MemoryUnf
 // ErrUnknownRequest is a tool call naming a request this companion was never
 // rung for: refused before anything is sent (#2349).
 var ErrUnknownRequest = errors.New("no ring was received for this request")
+
+// ApprovalKindHarnessCommand is the one approval kind (#3416): a harness's own
+// command, to run outside its sandbox.
+const ApprovalKindHarnessCommand = "harness_command"
+
+// The states an approval's open, read and claim answer (#3416) — the protocol's
+// words, relayed verbatim.
+const (
+	ApprovalOpened      = "opened"
+	ApprovalAlreadyOpen = "already_open"
+	ApprovalRefused     = "refused"
+	ApprovalUsable      = "usable"
+	ApprovalGranted     = "granted"
+	ApprovalPending     = "pending"
+	ApprovalConsumed    = "consumed"
+	ApprovalExpired     = "expired"
+	ApprovalDenied      = "denied"
+	ApprovalNotFound    = "not_found"
+)
+
+// ApprovalOpen is an open's answer (#3416), mirroring the protocol's
+// approval-open-response: State is opened, already_open or refused.
+// ApprovalID is set for opened and already_open; SameAction only means
+// something for already_open; Class only for refused. Instruction is always
+// the sentence the agent relays.
+type ApprovalOpen struct {
+	State       string
+	ApprovalID  string
+	SameAction  bool
+	Class       string
+	Instruction string
+}
+
+// ApprovalVerdict is a read's or a claim's answer (#3416), mirroring the
+// protocol's approval-read-response and approval-claim-response: Action is set
+// only for usable and granted; Class and Instruction only for refused. 🔴
+// Action is tenant content: never logged.
+type ApprovalVerdict struct {
+	State       string
+	Action      string
+	Class       string
+	Instruction string
+}

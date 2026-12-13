@@ -112,6 +112,17 @@ type disconnected string
 // requirement 39).
 type connected struct{}
 
+// settingsBlock is an accepted harness settings block (#3433), handed on only
+// when it differs from the last this host delivered.
+type settingsBlock contracts.HarnessSettings
+
+// catalogRefresh is an accepted `refresh` frame's id (#3606), handed on to
+// OnCatalogRefresh unread.
+type catalogRefresh int64
+
+// featuresChanged says the platform's feature list changed (#3432).
+type featuresChanged struct{}
+
 func (d *doorbell) dispatch(ctx context.Context, finished chan<- struct{}) {
 	defer close(finished)
 	// held is every frame that arrived while the steps before the first ring had
@@ -120,6 +131,13 @@ func (d *doorbell) dispatch(ctx context.Context, finished chan<- struct{}) {
 	var held []any
 	blocked := false
 	for frame := range d.frames {
+		// 🔴 Never held behind the steps before the first ring: neither is a
+		// delivery, and a plugin may need its settings to pass them (#3433).
+		switch frame.(type) {
+		case settingsBlock, featuresChanged, catalogRefresh:
+			d.handle(frame)
+			continue
+		}
 		if _, ok := frame.(connected); ok {
 			if d.handlers.BeforeRings == nil {
 				continue
@@ -165,14 +183,57 @@ func (d *doorbell) handle(frame any) {
 		}
 	case disconnected:
 		d.handlers.OnDisconnect(string(value))
+	case settingsBlock:
+		// The dedupe is the host's, across connections: a reconnect that brings
+		// the same block delivers nothing (#3433).
+		block := contracts.HarnessSettings(value)
+		if d.host.settings.Deliver(block) && d.handlers.OnHarnessSettings != nil {
+			d.handlers.OnHarnessSettings(block)
+		}
+	case catalogRefresh:
+		if d.handlers.OnCatalogRefresh != nil {
+			d.handlers.OnCatalogRefresh(int64(value))
+		}
+	case featuresChanged:
+		if d.handlers.OnPlatformFeatures != nil {
+			features, _ := d.host.facts.platformFeatures()
+			d.handlers.OnPlatformFeatures(features)
+		}
 	}
+}
+
+// acceptSettings parses one block from the doorbell and queues it for the
+// handlers; a refused block is one warn line carrying its size alone, and the
+// previous block stays (#3433). 🔴 Never the block, never a value.
+func (d *doorbell) acceptSettings(ctx context.Context, raw json.RawMessage) bool {
+	block, err := d.host.settings.Accept(raw)
+	if err != nil {
+		d.host.log.Warn("harness settings refused",
+			slog.String("event", "harness_settings.refused"), slog.Int("bytes", len(raw)))
+		return true
+	}
+	return d.enqueue(ctx, settingsBlock(block))
+}
+
+// acceptRefresh checks one `refresh` frame against the protocol's schema and
+// queues its id for the handlers (#3606); a refused frame is one warn line
+// carrying its size alone, as a refused settings block is. 🔴 Never the frame.
+func (d *doorbell) acceptRefresh(ctx context.Context, raw json.RawMessage) bool {
+	var frame protocol.Refresh
+	if protocol.Validate("refresh", raw) != nil || json.Unmarshal(raw, &frame) != nil {
+		d.host.log.Warn("a catalog refresh was refused",
+			slog.String("event", "catalog_refresh.refused"), slog.Int("bytes", len(raw)))
+		return true
+	}
+	d.host.log.Info("a catalog refresh arrived", slog.Int64("refreshId", frame.RefreshID))
+	return d.enqueue(ctx, catalogRefresh(frame.RefreshID))
 }
 
 // connectOnce is one connection's whole life, and why it ended.
 func (d *doorbell) connectOnce(ctx context.Context, policy *backoff) (endKind, time.Duration, string) {
 	h := d.host
-	minted, mintedPlugin := h.harness(), h.plugin()
-	ticket, err := h.api.mintConnect(ctx, minted, h.version, mintedPlugin, h.hostFacts)
+	minted, mintedPlugin, mintedInstance := h.harness(), h.plugin(), h.facts.instance()
+	ticket, err := h.api.mintConnect(ctx, minted, h.version, mintedPlugin, h.hostFacts, mintedInstance)
 	if err != nil {
 		return mintEnd(err)
 	}
@@ -277,6 +338,34 @@ func (d *doorbell) connectOnce(ctx context.Context, policy *backoff) (endKind, t
 				h.log.Info("the harness facts changed; reconnecting to report them")
 				return endFactsChanged, 0, "facts_changed"
 			}
+			// 🔴 #3432: the instance's facts follow the instance — checked here,
+			// at the heartbeat, so any number of changes inside one window cause
+			// ONE reconnect carrying the facts as they are then; an equal report
+			// changes nothing, nor does one differing only in the volatile
+			// `settingsInForce.openAnswers` count (instanceChanged).
+			if instanceChanged(mintedInstance, h.facts.instance()) {
+				// #3592: on the open connection when the gateway takes the frame.
+				if reported, ok := h.reportFacts(connCtx, conn); ok {
+					mintedInstance = reported
+					continue
+				}
+				h.log.Info("the instance facts changed; reconnecting to report them")
+				return endFactsChanged, 0, "facts_changed"
+			}
+		case <-h.facts.instanceSet:
+			// 🔴 #3592: a gateway that takes the facts frame hears of a change at
+			// once, on this connection; an older one waits for the heartbeat's
+			// reconnect above. A frame that could not go out is retried there.
+			if helloAt.IsZero() || !instanceChanged(mintedInstance, h.facts.instance()) {
+				continue
+			}
+			if reported, ok := h.reportFacts(connCtx, conn); ok {
+				mintedInstance = reported
+			}
+		case <-h.facts.featuresChanged:
+			if !d.enqueue(ctx, featuresChanged{}) {
+				return endTransient, 0, DisconnectConnectionLost
+			}
 		case <-watchdog.C:
 			// 🔴 Three missed heartbeats: the gateway's own idle rule, applied
 			// from this side. A half-open socket reads nothing forever, and
@@ -308,6 +397,26 @@ func (d *doorbell) connectOnce(ctx context.Context, policy *backoff) (endKind, t
 				// The platform's feature list rides every hello (#3420); none is empty.
 				if readable {
 					h.facts.setFeatures(hello.PlatformFeatures)
+				}
+				// 🔴 A change set before this hello was read — its signal taken
+				// while helloAt was zero, or the feature list not yet known — is
+				// sent now, not at the next heartbeat (the release Check that
+				// timed out on 0.26.0-dev.452): the frame's "at once" holds for a
+				// change racing the hello too.
+				if instanceChanged(mintedInstance, h.facts.instance()) {
+					if reported, ok := h.reportFacts(connCtx, conn); ok {
+						mintedInstance = reported
+					}
+				}
+				// The agent's harness settings ride the hello (#3433), through the
+				// one parse every block takes.
+				var carried struct {
+					HarnessSettings json.RawMessage `json:"harnessSettings"`
+				}
+				if json.Unmarshal(raw, &carried) == nil && len(carried.HarnessSettings) > 0 && string(carried.HarnessSettings) != "null" {
+					if !d.acceptSettings(ctx, carried.HarnessSettings) {
+						return endTransient, 0, DisconnectConnectionLost
+					}
 				}
 				h.setDoorbell(nonEmpty(hello.ConnectionID, "unnamed"))
 				h.log.Info("the doorbell is connected", slog.String("connectionId", hello.ConnectionID))
@@ -341,6 +450,18 @@ func (d *doorbell) connectOnce(ctx context.Context, policy *backoff) (endKind, t
 					continue
 				}
 				if !d.enqueue(ctx, release) {
+					return endTransient, 0, DisconnectConnectionLost
+				}
+			case protocol.FrameSettings:
+				// The block changed while the doorbell was open (#3433): the frame
+				// IS the block, beside its envelope.
+				if !d.acceptSettings(ctx, raw) {
+					return endTransient, 0, DisconnectConnectionLost
+				}
+			case protocol.FrameRefresh:
+				// A person asked the machine to read its model catalog again
+				// (#3606): the id is relayed, never answered here.
+				if !d.acceptRefresh(ctx, raw) {
 					return endTransient, 0, DisconnectConnectionLost
 				}
 			case protocol.FrameDisconnect:

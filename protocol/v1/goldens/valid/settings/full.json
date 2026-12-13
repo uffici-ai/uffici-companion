@@ -1,0 +1,16 @@
+{
+	"type": "settings",
+	"v": 1,
+	"agentId": "e2a7f46c-aa42-48ec-ae37-a63815f4a700",
+	"organizationId": "c0ffee00-1d2e-4f3a-8b4c-5d6e7f8a9b0c",
+	"revision": 4,
+	"settings": {
+		"model": "gpt-6.2-sol",
+		"reasoningEffort": "low",
+		"tools.webSearch": "uffici",
+		"sandbox.network": "off",
+		"sandbox.extraReadFolders": [],
+		"sandbox.extraWriteFolders": [],
+		"approvals": "never"
+	}
+}

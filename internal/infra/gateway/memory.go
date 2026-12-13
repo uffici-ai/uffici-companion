@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
@@ -56,6 +57,7 @@ func (h *Host) Memory(ctx context.Context, op contracts.MemoryOp, requestID stri
 		return nil, localError(ClassPlatformError, http.StatusBadRequest)
 	}
 	setRequestID(request, requestID)
+	h.dropUnadmittedTrigger(request)
 	if err := h.api.ticketedOnce(ctx, conversationID, http.MethodPost, "/v1/memory/"+string(op),
 		request, answer, controlAttempts, h.sleep); err != nil {
 		h.logFailure("memory", err)
@@ -80,5 +82,20 @@ func setRequestID(request any, requestID string) {
 		r.RequestID = requestID
 	case *protocol.MemoryUnfoldRequest:
 		r.RequestID = requestID
+	}
+}
+
+// dropUnadmittedTrigger clears a recall's `trigger` unless the platform's
+// feature list admits it (#3509): an older gateway's strict recall refuses the
+// field, and the whole recall with it — a missing transcript line is the lesser
+// loss. An unknown list (never read) admits nothing.
+func (h *Host) dropUnadmittedTrigger(request any) {
+	recall, ok := request.(*protocol.MemoryRecallRequest)
+	if !ok || recall.Trigger == "" {
+		return
+	}
+	features, known := h.facts.platformFeatures()
+	if !known || !slices.Contains(features, protocol.PlatformFeatureRecallTrigger) {
+		recall.Trigger = ""
 	}
 }

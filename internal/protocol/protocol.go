@@ -38,6 +38,33 @@ type Hello struct {
 	// PlatformFeatures is the gateway's feature list (#3420); absent from an
 	// older gateway, which the companion reads as an empty list.
 	PlatformFeatures []string `json:"platformFeatures,omitempty"`
+	// HarnessSettings is the agent's harness settings block (#3433), present
+	// from a gateway that relays them; the companion relays it unread.
+	HarnessSettings *HarnessSettings `json:"harnessSettings,omitempty"`
+}
+
+// HarnessSettings is the platform's harness settings block (#3433): the agent
+// and organization it belongs to, its revision and the settings object, which
+// the companion never reads — 🔴 never logged, never written to disk.
+type HarnessSettings struct {
+	AgentID        string          `json:"agentId"`
+	OrganizationID string          `json:"organizationId"`
+	Revision       int             `json:"revision"`
+	Settings       json.RawMessage `json:"settings"`
+}
+
+// Settings is the `settings` doorbell frame (#3433): the block changed while
+// the doorbell was open.
+type Settings struct {
+	Envelope
+	HarnessSettings
+}
+
+// Refresh is the `refresh` doorbell frame (#3606): a person asked the
+// machine to read its harness's model catalog again. Relayed unread.
+type Refresh struct {
+	Envelope
+	RefreshID int64 `json:"refreshId"`
 }
 
 // HelloLimits are the bounds the gateway enforces on this connection's posts.
@@ -103,16 +130,37 @@ type Disconnect struct {
 	Instruction string `json:"instruction"`
 }
 
-// Ack is the ONLY client frame: this companion has the ring.
+// Ack is a client frame: this companion has the ring.
 type Ack struct {
 	Envelope
 	RingID string `json:"ringId"`
 }
 
-// NewAck builds the one frame a companion ever sends on the doorbell.
+// NewAck builds the frame that acks a ring on the doorbell.
 func NewAck(ringID string) Ack {
 	return Ack{Envelope: Envelope{Type: "ack", V: 1}, RingID: ringID}
 }
+
+// Facts is the other client frame (#3592): the instance's changed facts on the
+// OPEN connection, sent only while the platform lists
+// PlatformFeatureInstanceFactsFrame — to an older gateway every frame but `ack`
+// is a protocol error.
+type Facts struct {
+	Envelope
+	Instance InstanceFacts `json:"instance"`
+}
+
+// NewFacts builds a facts frame.
+func NewFacts(instance InstanceFacts) Facts {
+	return Facts{Envelope: Envelope{Type: FrameFacts, V: 1}, Instance: instance}
+}
+
+// FrameFacts is the facts frame's type.
+const FrameFacts = "facts"
+
+// PlatformFeatureInstanceFactsFrame is the platform feature that says the
+// doorbell takes a facts frame (#3592).
+const PlatformFeatureInstanceFactsFrame = "instanceFactsFrame"
 
 // Frame types the server sends.
 const (
@@ -121,6 +169,8 @@ const (
 	FrameCancel     = "cancel"
 	FrameRelease    = "release"
 	FrameDisconnect = "disconnect"
+	FrameSettings   = "settings"
+	FrameRefresh    = "refresh"
 )
 
 // ── Tickets ─────────────────────────────────────────────────────────────────
@@ -136,6 +186,29 @@ type ConnectTicketRequest struct {
 	// the machine's kind, for the General tab — never authority.
 	Plugin *PluginFacts `json:"plugin,omitempty"`
 	Host   *HostFacts   `json:"host,omitempty"`
+	// Instance is the dedicated instance's facts (#3432), sent only to a
+	// platform whose features name `instanceFacts`.
+	Instance *InstanceFacts `json:"instance,omitempty"`
+}
+
+// InstanceFacts is what the companion knows of its instance (#3432): readiness
+// from the plugin's status, sign-in and the settings in force from its last
+// `instance.report`, the model and the adapter's version from its hello.
+// 🔴 States, reasons and indexes only — never a path, an account or a token.
+type InstanceFacts struct {
+	Ready          *bool  `json:"ready,omitempty"`
+	NotReadyReason string `json:"notReadyReason,omitempty"`
+	SignInState    string `json:"signInState,omitempty"`
+	// SettingsInForce is the plugin's report, already schema-checked on the
+	// local wire, relayed as it came.
+	SettingsInForce json.RawMessage `json:"settingsInForce,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	AdapterVersion  string          `json:"adapterVersion"`
+	// Models is the plugin's model catalog (#3605), relayed as it came.
+	Models json.RawMessage `json:"models,omitempty"`
+	// CatalogRefresh is the plugin's `{answered}` (#3606): the last refresh it
+	// answered, relayed as it came.
+	CatalogRefresh json.RawMessage `json:"catalogRefresh,omitempty"`
 }
 
 // PluginFacts is the attached plugin's self-description, from its hello (#2236).
@@ -550,7 +623,15 @@ type MemoryRecallRequest struct {
 	Query      string `json:"query"`
 	Limit      int    `json:"limit,omitempty"`
 	DeadlineMS int    `json:"deadlineMs,omitempty"`
+	// Trigger is who asked (#3509): `prefetch` — the plugin recalled before the
+	// agent answered — or `model`. Sent only to a platform that lists
+	// `recallTrigger`; the companion drops it otherwise.
+	Trigger string `json:"trigger,omitempty"`
 }
+
+// PlatformFeatureRecallTrigger is the platform feature that admits a recall's
+// `trigger` (#3509).
+const PlatformFeatureRecallTrigger = "recallTrigger"
 
 // MemorySource is who a fact came from: `remembered` or `member_written`.
 type MemorySource struct {
@@ -776,4 +857,51 @@ type ReleaseResponse struct {
 	// Version is `x.y.z[-pre]`, or null when the gateway names none — the
 	// machine then takes the latest release.
 	Version *string `json:"version"`
+}
+
+// ── Approvals (#3416) ──────────────────────────────────────────────────────
+
+// PlatformFeatureApprovals is the platform feature that says the three
+// approval routes are served (#3416).
+const PlatformFeatureApprovals = "approvals"
+
+// ApprovalKindHarnessCommand is the one approval kind: a harness's own command,
+// to run outside its sandbox.
+const ApprovalKindHarnessCommand = "harness_command"
+
+// ApprovalOpenRequest is `POST /v1/requests/:id/approvals`' body. The request
+// is the path's; the body names none. 🔴 Action is tenant content: never logged.
+type ApprovalOpenRequest struct {
+	Kind   string `json:"kind"`
+	Action string `json:"action"`
+}
+
+// ApprovalOpenResponse answers an open: `opened` (ApprovalID, Instruction),
+// `already_open` (ApprovalID, SameAction, Instruction) or `refused` (Class,
+// Instruction). One struct decodes every arm.
+type ApprovalOpenResponse struct {
+	State      string `json:"state"`
+	ApprovalID string `json:"approvalId,omitempty"`
+	// SameAction is a pointer so `false` is sent: `already_open` requires it.
+	SameAction  *bool  `json:"sameAction,omitempty"`
+	Class       string `json:"class,omitempty"`
+	Instruction string `json:"instruction"`
+}
+
+// ApprovalReadResponse answers `GET /v1/requests/:id/approvals/:approvalId`:
+// `usable` with the approved Action, or a state alone. 🔴 Action is tenant
+// content: never logged.
+type ApprovalReadResponse struct {
+	State  string `json:"state"`
+	Action string `json:"action,omitempty"`
+}
+
+// ApprovalClaimResponse answers `POST …/approvals/:approvalId/claim`:
+// `granted` with the Action, `refused` with a Class and Instruction, or a
+// state alone. 🔴 Action is tenant content: never logged.
+type ApprovalClaimResponse struct {
+	State       string `json:"state"`
+	Action      string `json:"action,omitempty"`
+	Class       string `json:"class,omitempty"`
+	Instruction string `json:"instruction,omitempty"`
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	memtransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/memory"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -150,7 +151,7 @@ func TestACallPastItsDeadlineIsAnsweredTimedOutAndTheRequestCarriesOn(t *testing
 	// The request's own life is untouched: it still posts and closes answered.
 	send(t, conn, map[string]any{"v": 1, "type": "post", "requestId": "req_1", "text": "the invoice is filed"})
 	send(t, conn, map[string]any{"v": 1, "type": "done", "requestId": "req_1", "outcome": "answered"})
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for {
 		offset, err := r.host.OffsetOf("conv_1")
 		if err != nil {
@@ -242,7 +243,7 @@ func TestDetachingCancelsTheCallsInFlight(t *testing.T) {
 	_ = conn.Close("plugin going away")
 	select {
 	case <-cancelled:
-	case <-time.After(2 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("a call kept running after its plugin detached")
 	}
 }
@@ -360,7 +361,7 @@ func TestDrainCallsWaitsForACallTakenAndRefusesALaterOne(t *testing.T) {
 
 	drained := make(chan error, 1)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 		defer cancel()
 		drained <- r.surface.DrainCalls(ctx)
 	}()

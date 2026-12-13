@@ -14,6 +14,7 @@ import (
 	tus "github.com/eventials/go-tus"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 func TestContentRangeIsRead(t *testing.T) {
@@ -205,7 +206,7 @@ func within(t *testing.T, what string, fn func()) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatalf("%s was not bounded", what)
 	}
 }

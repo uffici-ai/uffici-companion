@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/uffici-ai/uffici-companion/internal/created"
 )
 
 // AgentKeyFile is the agent key's name inside `$UFFICI_HOME`.
@@ -89,7 +91,7 @@ func EnsureInstanceID(home string) (string, error) {
 		}
 		return id, nil
 	case os.IsNotExist(err):
-		if mkErr := os.MkdirAll(home, 0o700); mkErr != nil {
+		if mkErr := created.MkdirAll(home, 0o700, home); mkErr != nil {
 			return "", fmt.Errorf("creating %s: %w", home, mkErr)
 		}
 		id, mintErr := newInstanceID()
@@ -128,7 +130,7 @@ func WriteAgentKey(home, key string) error {
 	if key == "" {
 		return fmt.Errorf("refusing to write an empty agent key")
 	}
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	if err := created.MkdirAll(home, 0o700, home); err != nil {
 		return fmt.Errorf("creating the companion home: %w", err)
 	}
 	temp, err := os.CreateTemp(home, ".agent-key-*")

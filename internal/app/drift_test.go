@@ -99,32 +99,57 @@ func TestTheDoctorReportsThePluginsDrift(t *testing.T) {
 	}
 	detach()
 
+	// #3593: this companion is 9.9.9. A plugin as new that sends no report is
+	// not old, and an upgrade is no advice; an older one (0.1.0) predates it.
+	detach = attach(map[string]any{"pluginVersion": "9.9.9"})
+	if lines := doctor(); !slices.Equal(lines, []string{driftNotYetReported}) {
+		t.Fatalf("a current plugin with no report printed %q", lines)
+	}
+	detach()
+
 	detach = attach(nil)
-	if lines := doctor(); len(lines) != 1 || !strings.HasPrefix(lines[0], "not reported") {
-		t.Fatalf("a plugin that predates the report printed %q", lines)
+	if lines := doctor(); !slices.Equal(lines, []string{"not reported — the plugin predates the report; uffici upgrade brings one that does"}) {
+		t.Fatalf("an older plugin with no report printed %q", lines)
 	}
 	detach()
 }
 
 func TestTheDoctorDescribesTheDrift(t *testing.T) {
+	const predates = "not reported — the plugin predates the report; uffici upgrade brings one that does"
+	// #3636: a current plugin's missing report is "not yet", never "does not report".
+	const doesNot = "not reported yet — the plugin reports its harness's drift once its harness has started"
 	for _, testCase := range []struct {
-		name  string
-		drift *wstransport.HealthDrift
-		want  []string
+		name              string
+		drift             *wstransport.HealthDrift
+		plugin, companion string
+		want              []string
 	}{
-		{"an older plugin", nil, []string{"not reported — the plugin predates the report; uffici upgrade brings one that does"}},
-		{"clean", &wstransport.HealthDrift{MCPServers: []string{}, Channels: []string{}, LocalMemory: []string{}}, []string{"none"}},
-		{"one kind", &wstransport.HealthDrift{MCPServers: []string{"github", "linear"}, Channels: []string{}, LocalMemory: []string{}},
+		{"an older plugin", nil, "0.25.0", "0.26.0-dev.439", []string{predates}},
+		{"an older prerelease of the same version", nil, "0.26.0-dev.431", "0.26.0-dev.439", []string{predates}},
+		// #3593: codex-01, both on 0.26.0-dev.439 — no upgrade brings a report.
+		{"a plugin as new as the companion", nil, "0.26.0-dev.439", "0.26.0-dev.439", []string{doesNot}},
+		{"a plugin newer than the companion", nil, "0.27.0", "0.26.0", []string{doesNot}},
+		{"a plugin version that cannot be read", nil, "", "0.26.0", []string{predates}},
+		{"a companion version that cannot be read", nil, "0.26.0", "dev", []string{predates}},
+		{"clean", &wstransport.HealthDrift{MCPServers: []string{}, Channels: []string{}, LocalMemory: []string{}}, "", "", []string{"none"}},
+		{"one kind", &wstransport.HealthDrift{MCPServers: []string{"github", "linear"}, Channels: []string{}, LocalMemory: []string{}}, "", "",
 			[]string{"other MCP servers: github, linear — their tool calls never pass through Uffici"}},
-		{"a kind the plugin could not read is never clean", &wstransport.HealthDrift{MCPServers: []string{}, Channels: nil, LocalMemory: []string{}},
+		{"a kind the plugin could not read is never clean", &wstransport.HealthDrift{MCPServers: []string{}, Channels: nil, LocalMemory: []string{}}, "", "",
 			[]string{"other channels not reported — the plugin could not read them"}},
-		{"a name cannot steer the terminal", &wstransport.HealthDrift{MCPServers: []string{"git\x1b[2Jhub\n"}, Channels: []string{}, LocalMemory: []string{}},
+		{"a name cannot steer the terminal", &wstransport.HealthDrift{MCPServers: []string{"git\x1b[2Jhub\n"}, Channels: []string{}, LocalMemory: []string{}}, "", "",
 			[]string{"other MCP servers: git[2Jhub — their tool calls never pass through Uffici"}},
-		{"nor reorder or disguise it", &wstransport.HealthDrift{MCPServers: []string{"a\u202ebc", "zero\u200bwidth"}, Channels: []string{}, LocalMemory: []string{}},
+		{"nor reorder or disguise it", &wstransport.HealthDrift{MCPServers: []string{"a\u202ebc", "zero\u200bwidth"}, Channels: []string{}, LocalMemory: []string{}}, "", "",
 			[]string{"other MCP servers: abc, zerowidth — their tool calls never pass through Uffici"}},
+		// #3421: a dedicated instance's drift, by code; a plugin with no instance says nothing of it.
+		{"an instance's drift, by code", &wstransport.HealthDrift{MCPServers: []string{}, Channels: []string{}, LocalMemory: []string{}, Instance: []string{"config_hash", "permission_request"}}, "", "",
+			[]string{"instance drift: config_hash, permission_request — the instance differs from what setup laid out; uffici setup lays it out again"}},
+		{"no instance drift reported is not a kind left unread", &wstransport.HealthDrift{MCPServers: []string{}, Channels: []string{}, LocalMemory: []string{}, Instance: nil}, "", "",
+			[]string{"none"}},
+		{"an instance read clean", &wstransport.HealthDrift{MCPServers: []string{}, Channels: []string{}, LocalMemory: []string{}, Instance: []string{}}, "", "",
+			[]string{"none"}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			if got := describeDrift(testCase.drift); !slices.Equal(got, testCase.want) {
+			if got := describeDrift(testCase.drift, testCase.plugin, testCase.companion); !slices.Equal(got, testCase.want) {
 				t.Fatalf("got  %q\nwant %q", got, testCase.want)
 			}
 		})

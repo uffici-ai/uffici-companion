@@ -10,6 +10,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/infra/memory"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // recorder is a PluginSink that remembers what the manager sent it.
@@ -1111,7 +1112,7 @@ func TestADoneArrivingWHILEACancelIsSendingIsIgnoredToo(t *testing.T) {
 
 	select {
 	case <-sink.entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("the cancel never reached the sink")
 	}
 

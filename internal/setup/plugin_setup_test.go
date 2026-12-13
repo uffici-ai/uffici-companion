@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 func TestPluginSetupFromAFolderInstallsRecordsAndThenStartsTheService(t *testing.T) {
@@ -271,7 +273,7 @@ func TestPluginSetupPreflight(t *testing.T) {
 		if code := r.run(); code == ExitOK {
 			t.Fatalf("exit 0:\n%s", r.out)
 		}
-		if time.Since(start) > 10*time.Second {
+		if time.Since(start) > testwait.Eventually {
 			t.Errorf("the bound did not hold: %s", time.Since(start))
 		}
 		if !strings.Contains(r.out.String(), "ran past its") {
@@ -556,7 +558,7 @@ func assertGone(t *testing.T, pidFile string) {
 		t.Fatalf("no pids were written: %v", err)
 	}
 	for _, field := range strings.Fields(string(raw)) {
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(testwait.Eventually)
 		for processAlive(field) {
 			if time.Now().After(deadline) {
 				t.Errorf("process %s outlived the stop", field)

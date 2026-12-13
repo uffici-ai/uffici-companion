@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // DirSourceOnRelease is the sentence for a record whose plugin a development
@@ -89,11 +90,18 @@ func (p *RunPlan) RunCommand() []string { return bareCommand(p.Record.RunStep.Co
 // previous one is removed (#3254 requirement 19). A record not pending is left
 // alone.
 func ConfirmPluginStarted(home string) error {
+	return ConfirmPluginStartedAt(home, time.Now())
+}
+
+// ConfirmPluginStartedAt is ConfirmPluginStarted with the instant the hello was
+// accepted, kept in the record for the upgrade's ready wait (#3531 review).
+func ConfirmPluginStartedAt(home string, helloAt time.Time) error {
 	record, err := ReadRecord(home)
 	if err != nil || !record.IsPluginProcess() || !record.PendingUpgrade {
 		return err
 	}
 	record.PendingUpgrade = false
+	record.PluginHelloAt = helloAt
 	if err := WriteRecord(home, record); err != nil {
 		return err
 	}
@@ -139,18 +147,26 @@ func RollBackPlugin(home string, env func(string) string, goos string) (Record, 
 	previous.PreviousPluginPath, previous.PreviousPluginVersion = "", ""
 	previous.RolledBackPluginVersion = record.PluginVersion
 	previous.PendingUpgrade = false
-	previous.RunStep = &PluginStep{Command: renderAll(m.Run.Command, vars), Env: renderEnvMap(m.Run.Env, vars)}
-	previous.SignInStep, previous.DoctorStep = renderStep(m.SignIn, vars), renderStep(m.Doctor, vars)
-	previous.SignInCommandHint = nil
-	if len(m.SignInCommandHint) > 0 {
-		previous.SignInCommandHint = renderAll(m.SignInCommandHint, vars)
-	}
-	previous.RefuseHomeUnder = m.RefuseHomeUnder.For(goos)
-	previous.PluginFacts = &PluginFacts{ConfinesCommands: m.ConfinesCommands, DenyRoots: append([]string{}, m.DenyRoots...)}
+	previous = renderedFor(previous, m, vars, goos)
 	if err := WriteRecord(home, previous); err != nil {
 		return record, err
 	}
 	return previous, nil
+}
+
+// renderedFor is record with every step and fact its plugin's manifest m gives
+// it, rendered for vars — what a rollback and a downgrade both write.
+func renderedFor(record Record, m Manifest, vars map[string]string, goos string) Record {
+	record.RunStep = &PluginStep{Command: renderAll(m.Run.Command, vars), Env: renderEnvMap(m.Run.Env, vars)}
+	record.SignInStep, record.DoctorStep = renderStep(m.SignIn, vars), renderStep(m.Doctor, vars)
+	record.UninstallStep = renderStep(m.Uninstall, vars)
+	record.SignInCommandHint = nil
+	if len(m.SignInCommandHint) > 0 {
+		record.SignInCommandHint = renderAll(m.SignInCommandHint, vars)
+	}
+	record.RefuseHomeUnder = m.RefuseHomeUnder.For(goos)
+	record.PluginFacts = &PluginFacts{ConfinesCommands: m.ConfinesCommands, DenyRoots: append([]string{}, m.DenyRoots...)}
+	return record
 }
 
 // PluginDoctorOptions is what the doctor's plugin section reads.
@@ -184,6 +200,9 @@ func PluginDoctor(ctx context.Context, o PluginDoctorOptions) bool {
 	if record.PluginSource == PluginSourceDir && !o.DevBuild {
 		o.Say("plugin", DirSourceOnRelease)
 		ok = false
+	}
+	if record.PreviousPluginVersion != "" && record.PreviousPluginPath != "" {
+		o.Say("previous", previousKeptSentence(record.PreviousPluginVersion, record.PreviousPluginPath))
 	}
 	if record.RolledBackPluginVersion != "" {
 		o.Say("rolled back", fmt.Sprintf("plugin %s did not start, and the companion went back to %s", record.RolledBackPluginVersion, record.PluginVersion))
@@ -274,4 +293,76 @@ func (l *linePrefixer) Write(p []byte) (int, error) {
 		l.partial = !strings.HasSuffix(line, "\n")
 	}
 	return len(p), nil
+}
+
+// ResetSettingsArg is the one argument `uffici doctor --reset-settings`
+// appends to the manifest's doctor step (#3431). 🔴 The companion names no
+// file and knows nothing of what the plugin resets: it runs the step and
+// prints its answer.
+const ResetSettingsArg = "--reset-settings"
+
+// ErrNoDoctorStep is a home whose plugin declares no doctor step to run.
+var ErrNoDoctorStep = errors.New("the installed plugin has no doctor step — nothing to reset")
+
+// PluginDoctorStep runs the installed plugin's doctor step with extra appended
+// to its command, its output on o.Out prefixed `plugin` (#3431). Nothing else
+// of the doctor runs; a tool that no longer checks out is an error naming it.
+func PluginDoctorStep(ctx context.Context, o PluginDoctorOptions, extra ...string) error {
+	record, err := ReadRecord(o.Home)
+	if err != nil {
+		return err
+	}
+	if !record.IsPluginProcess() || record.DoctorStep == nil {
+		return ErrNoDoctorStep
+	}
+	return runRecordedStep(ctx, o, record, StepDoctor, *record.DoctorStep, bounds.doctor, extra...)
+}
+
+// ErrNoUninstallStep is a home whose plugin declares no uninstall step.
+var ErrNoUninstallStep = errors.New("the installed plugin has no uninstall step")
+
+// PluginUninstallStep runs the installed plugin's uninstall step (#3427), its
+// output on o.Out prefixed `plugin`, bounded like the doctor step.
+func PluginUninstallStep(ctx context.Context, o PluginDoctorOptions) error {
+	record, err := ReadRecord(o.Home)
+	if err != nil {
+		return err
+	}
+	if !record.IsPluginProcess() || record.UninstallStep == nil {
+		return ErrNoUninstallStep
+	}
+	return runRecordedStep(ctx, o, record, StepUninstall, *record.UninstallStep, bounds.doctor)
+}
+
+// runRecordedStep runs one of the record's rendered steps under the rules every
+// manifest step runs under, once the plugin's recorded tools still check out.
+func runRecordedStep(ctx context.Context, o PluginDoctorOptions, record Record, kind StepKind, step PluginStep, bound time.Duration, extra ...string) error {
+	m, err := InstalledManifest(record)
+	if err != nil {
+		return fmt.Errorf("%w — run uffici setup again", err)
+	}
+	facts := probeFacts{PassEnv: m.Run.PassEnv, Env: o.Env, GOOS: o.GOOS}
+	recorded := map[string]RecordedTool{}
+	for _, tool := range record.Requires {
+		recorded[tool.Tool] = tool
+	}
+	var tools []RecordedTool
+	for _, req := range m.Requires {
+		tool, found := recorded[req.Tool]
+		if !found {
+			return fmt.Errorf("%s: not recorded — run uffici setup again", req.Tool)
+		}
+		if _, err := checkTool(ctx, tool, req, append(tools, tool), facts); err != nil {
+			return fmt.Errorf("%s at %s: %w — run uffici setup again", tool.Tool, tool.Path, err)
+		}
+		tools = append(tools, tool)
+	}
+	return runManifestStep(ctx, kind, -1, step, stepRun{
+		Argv: append(bareCommand(step.Command, tools), extra...), Dir: record.PluginPath, Bound: bound,
+		Out: &linePrefixer{out: o.Out, prefix: fmt.Sprintf("  %-12s ", "plugin")},
+		Env: StepEnv(kind, StepFacts{
+			Tools: tools, PassEnv: m.Run.PassEnv, Env: o.Env, GOOS: o.GOOS,
+			DataDir: record.DataDir, InstanceHome: record.InstanceHome, RunEnv: record.RunStep.Env,
+		}),
+	})
 }

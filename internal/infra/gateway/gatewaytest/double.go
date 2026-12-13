@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/uffici-ai/uffici-companion/internal/infra/approvalsim"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 )
 
@@ -130,6 +132,11 @@ type Double struct {
 	// real registry lags the socket, and a test that closes "the next" session
 	// must not mistake the last one for it. Zero in most tests.
 	CloseLag time.Duration
+	// HelloLag is how long an accepted doorbell waits before its hello: the
+	// socket reads as connected while the companion has heard nothing yet, the
+	// window a change set "right after connecting" can land in. Zero in most
+	// tests.
+	HelloLag time.Duration
 	// ConversationTTL is a conversation ticket's lifetime.
 	ConversationTTL time.Duration
 	// PairingTTL is how long a pairing code lives (#1966).
@@ -140,14 +147,16 @@ type Double struct {
 	// entries with OfferPairing.
 	PairingOffers map[string]PairingOffer
 
-	mu             sync.Mutex
-	silent         bool
-	conflict       bool
-	connectTicket  map[string]bool
-	convTickets    map[string]string
-	ticketSeq      int
-	mints          map[string]int
-	connectFacts   []protocol.ConnectTicketRequest
+	mu            sync.Mutex
+	silent        bool
+	conflict      bool
+	connectTicket map[string]bool
+	convTickets   map[string]string
+	ticketSeq     int
+	mints         map[string]int
+	connectFacts  []protocol.ConnectTicketRequest
+	// factsFrames are the facts frames the client sent on an open doorbell (#3592).
+	factsFrames    []protocol.InstanceFacts
 	inject         map[string][]Injected
 	conversations  map[string]*Conversation
 	requests       map[string]ringed
@@ -179,6 +188,14 @@ type Double struct {
 	platformFeatures []string
 	reconcileTickets map[string]bool
 	statuses         map[string]string
+	// harnessSettings is the block every later hello carries (#3433); nil
+	// carries none, as a gateway older than the field.
+	harnessSettings *protocol.HarnessSettings
+	// approvals is the harness approvals (#3416), the stand-ins' shared table,
+	// and whether the routes answer `unsupported`.
+	approvals            *approvalsim.Book
+	approvalsUnsupported bool
+	approvalCalls        []ApprovalCall
 }
 
 type ringed struct {
@@ -213,6 +230,7 @@ func New() *Double {
 		logsTickets:      map[string]bool{},
 		reconcileTickets: map[string]bool{},
 		statuses:         map[string]string{},
+		approvals:        approvalsim.NewBook(),
 	}
 	d.Server = httptest.NewTLSServer(http.HandlerFunc(d.serve))
 	return d
@@ -255,7 +273,7 @@ func (d *Double) SetTools(conversationID string, tools []protocol.ToolDescriptor
 
 // Inject queues scripted answers for a route key: `connect`, `conversation`,
 // `entries`, `opener`, `posts`, `close`, `doorbell`, `tools`, `tool-calls`,
-// `tool-reruns`, `memory`.
+// `tool-reruns`, `memory`, `approvals`.
 func (d *Double) Inject(route string, answers ...Injected) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -344,6 +362,8 @@ func (d *Double) serve(w http.ResponseWriter, r *http.Request) {
 		d.control(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/v1/requests/") && strings.HasSuffix(path, "/close"):
 		d.closeRoute(w, r)
+	case strings.HasPrefix(path, "/v1/requests/") && strings.Contains(path, "/approvals"):
+		d.approvalsRoute(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/v1/requests/") && strings.Contains(path, "/transfers"):
 		d.transferRoute(w, r)
 	case path == "/v1/files/download":
@@ -449,15 +469,23 @@ func (d *Double) upgrade(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.sessions = append(d.sessions, s)
 	sequence := len(d.sessions)
-	features := d.platformFeatures
+	features, settings := d.platformFeatures, d.harnessSettings
 	d.mu.Unlock()
-	_ = conn.Write(ctx, websocket.MessageText, mustJSON(protocol.Hello{
+	hello := mustJSON(protocol.Hello{
 		Envelope:         protocol.Envelope{Type: protocol.FrameHello, V: 1},
 		ConnectionID:     fmt.Sprintf("7c5e3a1b-9d8f-4b6a-8c2e-%012d", sequence),
 		HeartbeatSeconds: d.HeartbeatSeconds,
 		Limits:           protocol.HelloLimits{PostsPerMinute: 120, MaxPostBytes: 409600},
 		PlatformFeatures: features,
-	}))
+		HarnessSettings:  settings,
+	})
+	// The double speaks the protocol it pins (#3433): a hello outside it is a
+	// test bug, recorded where the suite reads refusals.
+	if err := protocol.Validate("hello", hello); err != nil {
+		d.refuse("hello: " + err.Error())
+	}
+	time.Sleep(d.HelloLag)
+	_ = conn.Write(ctx, websocket.MessageText, hello)
 	go d.heartbeat(ctx, s)
 	d.readAcks(ctx, s)
 }
@@ -484,8 +512,10 @@ func (d *Double) heartbeat(ctx context.Context, s *session) {
 	}
 }
 
-// readAcks reads the client's frames: acks, and 🔴 NOTHING ELSE — any other
-// frame is a protocol error and a disconnect, as on the gateway.
+// readAcks reads the client's frames: acks, the facts frame while the double's
+// feature list names it (#3592 — a gateway that lists it takes it, an older one
+// refuses it), and 🔴 NOTHING ELSE — any other frame is a protocol error and a
+// disconnect, as on the gateway.
 func (d *Double) readAcks(ctx context.Context, s *session) {
 	defer func() {
 		// A replica's registry learns a socket ended a moment after the client
@@ -497,6 +527,14 @@ func (d *Double) readAcks(ctx context.Context, s *session) {
 		_, raw, err := s.conn.Read(ctx)
 		if err != nil {
 			return
+		}
+		if d.takesFacts() && protocol.Validate("facts", raw) == nil {
+			var facts protocol.Facts
+			_ = json.Unmarshal(raw, &facts)
+			d.mu.Lock()
+			d.factsFrames = append(d.factsFrames, facts.Instance)
+			d.mu.Unlock()
+			continue
 		}
 		if err := protocol.Validate("ack", raw); err != nil {
 			d.refuse("ack: " + err.Error())
@@ -515,6 +553,20 @@ func (d *Double) readAcks(ctx context.Context, s *session) {
 	}
 }
 
+// takesFacts reports whether the double's feature list names the facts frame.
+func (d *Double) takesFacts() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Contains(d.platformFeatures, protocol.PlatformFeatureInstanceFactsFrame)
+}
+
+// FactsFrames returns every facts frame the client sent on an open doorbell.
+func (d *Double) FactsFrames() []protocol.InstanceFacts {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]protocol.InstanceFacts(nil), d.factsFrames...)
+}
+
 func (d *Double) live() (*session, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -528,39 +580,63 @@ func (d *Double) live() (*session, error) {
 	return nil, ErrNoDoorbell
 }
 
-// Ring sends a ring on the live doorbell and records the request.
+// inProtocol is the frame the double sends, refused — named, never written — when
+// it is outside the protocol it pins (#3615): the double SPEAKS the protocol as it
+// refuses what the gateway refuses, so a test cannot drive a companion off it.
+func inProtocol(frame string, value any) ([]byte, error) {
+	raw := mustJSON(value)
+	if err := protocol.Validate(frame, raw); err != nil {
+		return nil, fmt.Errorf("gatewaytest: the %s a test asked for is outside the protocol: %w", frame, err)
+	}
+	return raw, nil
+}
+
+// Ring sends a ring on the live doorbell and records the request. A ring outside
+// the protocol is refused and nothing is written (#3615).
 func (d *Double) Ring(ring protocol.Ring) error {
 	s, err := d.live()
 	if err != nil {
 		return err
 	}
 	ring.Envelope = protocol.Envelope{Type: protocol.FrameRing, V: 1}
+	raw, err := inProtocol("ring", ring)
+	if err != nil {
+		return err
+	}
 	d.mu.Lock()
 	d.requests[ring.RequestID] = ringed{conversationID: ring.ConversationID, through: ring.Through}
 	d.mu.Unlock()
-	return s.conn.Write(context.Background(), websocket.MessageText, mustJSON(ring))
+	return s.conn.Write(context.Background(), websocket.MessageText, raw)
 }
 
-// Cancel sends a cancel on the live doorbell.
+// Cancel sends a cancel on the live doorbell; one outside the protocol is refused (#3615).
 func (d *Double) Cancel(requestID, reason string) error {
 	s, err := d.live()
 	if err != nil {
 		return err
 	}
-	return s.conn.Write(context.Background(), websocket.MessageText, mustJSON(protocol.Cancel{
+	raw, err := inProtocol("cancel", protocol.Cancel{
 		Envelope: protocol.Envelope{Type: protocol.FrameCancel, V: 1}, RequestID: requestID, Reason: reason,
-	}))
+	})
+	if err != nil {
+		return err
+	}
+	return s.conn.Write(context.Background(), websocket.MessageText, raw)
 }
 
-// Release sends a release on the live doorbell (#2356).
+// Release sends a release on the live doorbell (#2356); one outside the protocol is refused (#3615).
 func (d *Double) Release(conversationID, reason string) error {
 	s, err := d.live()
 	if err != nil {
 		return err
 	}
-	return s.conn.Write(context.Background(), websocket.MessageText, mustJSON(protocol.Release{
+	raw, err := inProtocol("release", protocol.Release{
 		Envelope: protocol.Envelope{Type: protocol.FrameRelease, V: 1}, ConversationID: conversationID, Reason: reason,
-	}))
+	})
+	if err != nil {
+		return err
+	}
+	return s.conn.Write(context.Background(), websocket.MessageText, raw)
 }
 
 // Disconnect sends a disconnect frame and closes the live socket with code.

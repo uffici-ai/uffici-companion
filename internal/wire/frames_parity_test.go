@@ -115,6 +115,8 @@ func TestEveryStructMatchesItsSchema(t *testing.T) {
 		{"release", "release", &Release{}},
 		{"call", "call", &Call{}},
 		{"result", "result", &Result{}},
+		{"settings", "settings", &Settings{}},
+		{"refresh", "refresh", &Refresh{}},
 		{"hello", "pluginHello", &PluginHello{}},
 		{"hello", "companionHello", &CompanionHello{}},
 		{"entry", "entry", &Entry{}},
@@ -210,6 +212,7 @@ func TestHelloInlineObjectsMatchTheHelloSchema(t *testing.T) {
 	}{
 		{"drift", &Drift{}},
 		{"harnessSupport", &HarnessSupport{}},
+		{"instance", &Instance{}},
 	} {
 		t.Run(testCase.property, func(t *testing.T) {
 			want := make([]string, 0, 3)

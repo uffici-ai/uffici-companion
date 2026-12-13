@@ -87,6 +87,193 @@
 				"arch"
 			],
 			"additionalProperties": false
+		},
+		"instance": {
+			"type": "object",
+			"properties": {
+				"ready": {
+					"type": "boolean"
+				},
+				"notReadyReason": {
+					"type": "string",
+					"pattern": "^[a-z][a-z0-9_]{0,63}$"
+				},
+				"signInState": {
+					"type": "string",
+					"enum": [
+						"unknown",
+						"signed_in",
+						"not_signed_in"
+					]
+				},
+				"settingsInForce": {
+					"type": "object",
+					"properties": {
+						"revision": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 9007199254740991
+						},
+						"openAnswers": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 64
+						},
+						"lastRefused": {
+							"type": "object",
+							"properties": {
+								"revision": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991
+								},
+								"reason": {
+									"type": "string",
+									"const": "stale_revision"
+								}
+							},
+							"required": [
+								"revision",
+								"reason"
+							],
+							"additionalProperties": false
+						},
+						"keys": {
+							"type": "object",
+							"propertyNames": {
+								"type": "string",
+								"pattern": "^[a-z][A-Za-z0-9.]{0,63}$"
+							},
+							"additionalProperties": {
+								"type": "object",
+								"properties": {
+									"state": {
+										"type": "string",
+										"enum": [
+											"in_force",
+											"waiting",
+											"refused",
+											"unknown_key"
+										]
+									},
+									"reason": {
+										"type": "string",
+										"enum": [
+											"invalid",
+											"not_offered",
+											"no_effect",
+											"entry_refused",
+											"companion_outdated"
+										]
+									},
+									"value": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9._:-]{1,64}$"
+									},
+									"entries": {
+										"maxItems": 8,
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"index": {
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 7
+												},
+												"state": {
+													"type": "string",
+													"enum": [
+														"in_force",
+														"refused"
+													]
+												},
+												"reason": {
+													"type": "string",
+													"enum": [
+														"missing",
+														"not_a_folder",
+														"denied_root",
+														"nested",
+														"moved"
+													]
+												}
+											},
+											"required": [
+												"index",
+												"state"
+											],
+											"additionalProperties": false
+										}
+									}
+								},
+								"required": [
+									"state"
+								],
+								"additionalProperties": false
+							}
+						}
+					},
+					"required": [
+						"revision",
+						"keys"
+					],
+					"additionalProperties": false
+				},
+				"model": {
+					"type": "string",
+					"pattern": "^[A-Za-z0-9._:-]{1,64}$"
+				},
+				"adapterVersion": {
+					"type": "string",
+					"pattern": "^[0-9A-Za-z.+-]{1,32}$"
+				},
+				"models": {
+					"minItems": 1,
+					"maxItems": 32,
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9._:-]{1,64}$"
+							},
+							"efforts": {
+								"maxItems": 8,
+								"type": "array",
+								"items": {
+									"type": "string",
+									"pattern": "^[a-z]{1,16}$"
+								}
+							}
+						},
+						"required": [
+							"id",
+							"efforts"
+						],
+						"additionalProperties": false
+					}
+				},
+				"catalogRefresh": {
+					"type": "object",
+					"properties": {
+						"answered": {
+							"type": "integer",
+							"exclusiveMinimum": 0,
+							"maximum": 9007199254740991
+						},
+						"changed": {
+							"type": "boolean"
+						}
+					},
+					"additionalProperties": false
+				}
+			},
+			"required": [
+				"adapterVersion"
+			],
+			"additionalProperties": false
 		}
 	},
 	"required": [

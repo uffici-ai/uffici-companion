@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
+
+	"github.com/uffici-ai/uffici-companion/internal/created"
 )
 
 // RecordFile is what `uffici setup` remembers about the machine, inside
@@ -42,23 +45,28 @@ type Record struct {
 
 	// The version 2 plugin (#3254 requirement 17); none of these is written
 	// for version 1.
-	Plugin                  string         `json:"plugin,omitempty"`
-	PluginVersion           string         `json:"pluginVersion,omitempty"`
-	PluginSource            string         `json:"pluginSource,omitempty"`
-	PluginPath              string         `json:"pluginPath,omitempty"`
-	PreviousPluginPath      string         `json:"previousPluginPath,omitempty"`
-	PreviousPluginVersion   string         `json:"previousPluginVersion,omitempty"`
-	RolledBackPluginVersion string         `json:"rolledBackPluginVersion,omitempty"`
-	PendingUpgrade          bool           `json:"pendingUpgrade,omitempty"`
-	DataDir                 string         `json:"dataDir,omitempty"`
-	InstanceHome            string         `json:"instanceHome,omitempty"`
-	Requires                []RecordedTool `json:"requires,omitempty"`
-	RunStep                 *PluginStep    `json:"runStep,omitempty"`
-	SignInStep              *PluginStep    `json:"signInStep,omitempty"`
-	DoctorStep              *PluginStep    `json:"doctorStep,omitempty"`
-	SignInCommandHint       []string       `json:"signInCommandHint,omitempty"`
-	RefuseHomeUnder         []string       `json:"refuseHomeUnder,omitempty"`
-	NoticeConfirmed         string         `json:"noticeConfirmed,omitempty"`
+	Plugin                  string `json:"plugin,omitempty"`
+	PluginVersion           string `json:"pluginVersion,omitempty"`
+	PluginSource            string `json:"pluginSource,omitempty"`
+	PluginPath              string `json:"pluginPath,omitempty"`
+	PreviousPluginPath      string `json:"previousPluginPath,omitempty"`
+	PreviousPluginVersion   string `json:"previousPluginVersion,omitempty"`
+	RolledBackPluginVersion string `json:"rolledBackPluginVersion,omitempty"`
+	PendingUpgrade          bool   `json:"pendingUpgrade,omitempty"`
+	// PluginHelloAt is when the surface accepted the hello that confirmed the
+	// pending upgrade (#3531 review): the ready wait counts only a status made
+	// since then, never one the outgoing plugin left.
+	PluginHelloAt     time.Time      `json:"pluginHelloAt,omitzero"`
+	DataDir           string         `json:"dataDir,omitempty"`
+	InstanceHome      string         `json:"instanceHome,omitempty"`
+	Requires          []RecordedTool `json:"requires,omitempty"`
+	RunStep           *PluginStep    `json:"runStep,omitempty"`
+	SignInStep        *PluginStep    `json:"signInStep,omitempty"`
+	DoctorStep        *PluginStep    `json:"doctorStep,omitempty"`
+	UninstallStep     *PluginStep    `json:"uninstallStep,omitempty"`
+	SignInCommandHint []string       `json:"signInCommandHint,omitempty"`
+	RefuseHomeUnder   []string       `json:"refuseHomeUnder,omitempty"`
+	NoticeConfirmed   string         `json:"noticeConfirmed,omitempty"`
 	// PluginFacts is present on a version 2 record only, so its two keys are
 	// written there — `denyRoots` as `[]` when the manifest has none — and
 	// never on a version 1 record.
@@ -88,7 +96,7 @@ func WriteRecord(companionHome string, record Record) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(companionHome, 0o700); err != nil {
+	if err := created.MkdirAll(companionHome, 0o700, companionHome); err != nil {
 		return err
 	}
 	path := filepath.Join(companionHome, RecordFile)

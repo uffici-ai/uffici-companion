@@ -15,6 +15,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/transfer"
 )
 
@@ -72,7 +73,7 @@ func newTransferRig(t *testing.T) transferRig {
 	if !eventually(func() bool { return host.KnowsRequest(transferRequest) }) {
 		t.Fatal("the host never read the ring")
 	}
-	ws, err := transfer.OpenWorkspace(t.TempDir(), false, "")
+	ws, err := transfer.OpenWorkspace(t.TempDir(), false, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +259,7 @@ func TestAnAbortedDownloadLeavesNoPartial(t *testing.T) {
 		if transfer.ClassOf(err) != transfer.ClassCancelled {
 			t.Fatalf("an aborted download answered %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("the abort did not stop the download")
 	}
 	if partialsLeft(t, rig.ws) != 0 || rig.engine.Active() != 0 {

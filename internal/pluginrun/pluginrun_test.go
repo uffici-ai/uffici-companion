@@ -22,6 +22,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/procgroup"
 	"github.com/uffici-ai/uffici-companion/internal/setup"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // scriptedPath is the scripted program that stands in for the plugin.
@@ -189,7 +190,7 @@ func (r *rig) start(o Options) *Supervisor {
 
 func eventually(t *testing.T, what string, check func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for !check() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -437,15 +438,27 @@ func TestTheFirstHelloConfirmsAnUpgradeAndPrunesOldVersions(t *testing.T) {
 	o.HelloWait = time.Hour
 	s := r.start(o)
 	eventually(t, "the plugin running", func() bool { return s.State().State == StateRunning })
+	said := time.Now()
 	s.Hello()
-	eventually(t, "the upgrade confirmed", func() bool {
+	// The record is written before the prune runs (#3610): wait for both, never the record alone.
+	eventually(t, "the upgrade confirmed and the old version pruned", func() bool {
 		record, err := setup.ReadRecord(r.home)
-		return err == nil && !record.PendingUpgrade
+		return err == nil && !record.PendingUpgrade && !exists(filepath.Join(r.root, "0.9.0"))
 	})
-	if exists(filepath.Join(r.root, "0.9.0")) || !exists(filepath.Join(r.root, "1.0.0")) || !exists(filepath.Join(r.root, "2.0.0")) || !exists(partial) {
+	// The instant of the hello, which the upgrade's ready wait counts from (#3531 review).
+	if record, _ := setup.ReadRecord(r.home); record.PluginHelloAt.Before(said) || record.PluginHelloAt.After(time.Now()) {
+		t.Errorf("pluginHelloAt %v, want the hello's instant (after %v)", record.PluginHelloAt, said)
+	}
+	if !exists(filepath.Join(r.root, "1.0.0")) || !exists(filepath.Join(r.root, "2.0.0")) || !exists(partial) {
 		t.Error("the prune kept or removed the wrong directories")
 	}
 	s.Hello() // a later hello changes nothing
+	// Stopped, the supervisor's loop — and the prune inside it — has certainly
+	// finished: an over-prune still running at the check above cannot race past this.
+	s.Stop()
+	if !exists(filepath.Join(r.root, "1.0.0")) || !exists(filepath.Join(r.root, "2.0.0")) || !exists(partial) {
+		t.Error("once the supervisor stopped, the prune had removed a directory it must keep")
+	}
 }
 
 func TestRefusalsStartNoPlugin(t *testing.T) {

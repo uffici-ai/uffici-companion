@@ -13,6 +13,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
 	wstransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/websocket"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 // readFrame reads frames until one of the given type arrives.
@@ -69,7 +70,7 @@ func TestTheDaemonServesTheAgentsToolsThroughTheGateway(t *testing.T) {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(testwait.Eventually):
 			t.Error("the daemon did not stop")
 		}
 	})
@@ -83,7 +84,7 @@ func TestTheDaemonServesTheAgentsToolsThroughTheGateway(t *testing.T) {
 
 	plugin := dialPlugin(t, filepath.Join(config.Home, SocketFile), waitForToken(t, config.Home))
 	t.Cleanup(func() { _ = plugin.conn.CloseNow() })
-	readCtx, stopReading := context.WithTimeout(ctx, 15*time.Second)
+	readCtx, stopReading := context.WithTimeout(ctx, testwait.Eventually)
 	defer stopReading()
 
 	if err := double.Ring(protocol.Ring{

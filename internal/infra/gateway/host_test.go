@@ -18,6 +18,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway/gatewaytest"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 )
 
 const (
@@ -194,7 +195,7 @@ func (r *rig) ring(t *testing.T) contracts.Ring {
 	select {
 	case ring := <-r.rings:
 		return ring
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnRing was never called")
 	}
 	return contracts.Ring{}
@@ -202,7 +203,7 @@ func (r *rig) ring(t *testing.T) contracts.Ring {
 
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for time.Now().Before(deadline) {
 		if condition() {
 			return
@@ -233,7 +234,7 @@ func nextEnd(t *testing.T, r *rig) string {
 	select {
 	case reason := <-r.ended:
 		return reason
-	case <-time.After(10 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnDisconnect was never called")
 	}
 	return ""
@@ -400,7 +401,7 @@ func TestACancelReachesOnCancelInTheProtocolsWords(t *testing.T) {
 		if got[0] != requestID || contracts.CancelReason(got[1]) != contracts.CancelStop {
 			t.Fatalf("OnCancel(%q, %q)", got[0], got[1])
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnCancel was never called")
 	}
 }
@@ -425,7 +426,7 @@ func TestAReleaseReachesOnReleaseAndDropsTheConversationsTicket(t *testing.T) {
 		if got[0] != conversationID || contracts.ReleaseReason(got[1]) != contracts.ReleasePassEnded {
 			t.Fatalf("OnRelease(%q, %q)", got[0], got[1])
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("OnRelease was never called")
 	}
 	if _, err := r.host.ReadSince(context.Background(), conversationID, "1040", "1042", 0); err != nil {
@@ -882,7 +883,10 @@ func TestAConnectionThatHeldAHeartbeatEndsTheConflictStreak(t *testing.T) {
 	for i := range 2 {
 		waitForSession(t, r, i+1)
 		if i == 1 {
-			waitFor(t, "the second hello", func() bool { return strings.Count(r.logs.String(), "the doorbell is connected") >= 2 })
+			// Session 2's own hello (#3617): session 1 may be closed before the companion
+			// read its hello, so a count of "connected" lines can stay at one.
+			second := `"msg":"the doorbell is connected","connectionId":"7c5e3a1b-9d8f-4b6a-8c2e-000000000002"`
+			waitFor(t, "the second hello", func() bool { return strings.Contains(r.logs.String(), second) })
 			r.advance(31 * time.Second)
 		}
 		// The companion may tear this session down before the close lands (that

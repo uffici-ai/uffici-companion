@@ -16,6 +16,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -201,6 +202,9 @@ type Runner struct {
 	// whichever request happened to be rung most recently.
 	lastOnConversation map[string]string
 	ringMu             sync.Mutex
+	// approvals binds each awaitApproval's label to the approval it saw opened,
+	// and the conversation it opened in (#3416).
+	approvals map[string]boundApproval
 
 	// announce tells the run's driver something only it can do — restart the
 	// harness, end a session inside it. Nil in a run with no driver, where
@@ -216,7 +220,7 @@ func New(script *fixture.Script, host *fixture.Host, plugin Plugin) (*Runner, er
 	return &Runner{
 		script: script, host: host, plugin: plugin,
 		events: newEvents(), clock: time.Now, attachWait: AttachWait,
-		lastOnConversation: map[string]string{},
+		lastOnConversation: map[string]string{}, approvals: map[string]boundApproval{},
 	}, nil
 }
 
@@ -431,6 +435,19 @@ func (r *Runner) play(ctx context.Context, index int, step fixture.Step) string 
 		return ""
 	case "expectUpload":
 		return r.expectUpload(ctx, step)
+	case "setSettings":
+		// 🔴 The refusal names no value: the error is the parse's own sentence.
+		return errorText(r.host.SetHarnessSettings(*step.Revision, step.Settings))
+	case "refreshCatalog":
+		return errorText(r.host.SendCatalogRefresh(step.RefreshID))
+	case "expectInstanceReport":
+		return r.expectInstanceReport(ctx, step)
+	case "awaitApproval":
+		return r.awaitApproval(ctx, step)
+	case "answerApproval", "expireApproval":
+		return r.decideApproval(step)
+	case "refuseNextApproval":
+		return errorText(r.host.RefuseNextApproval(step.Class))
 	default:
 		// Unreachable: Validate refuses unknown steps at load. Stated rather than
 		// ignored, because a silently skipped step is a removed assertion.
@@ -973,4 +990,117 @@ func errorText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// expectInstanceReport waits for the LAST `instance report` the host logged —
+// one logged before the step included — to carry the settings in force at the
+// step's revision, the key in the step's state (and reason, when it names one)
+// and, when it names one, the entry at its saved index (#3432). Not scoped to a
+// request: the report is the instance's, not a turn's.
+func (r *Runner) expectInstanceReport(ctx context.Context, step fixture.Step) string {
+	matched := func() bool {
+		reports := r.host.InstanceReports()
+		if len(reports) == 0 {
+			return false
+		}
+		return instanceReportMatches(reports[len(reports)-1], step)
+	}
+	return r.waitFor(ctx, step.WithinMs, matched,
+		fmt.Sprintf("no instance report at revision %d with %s %s", *step.Revision, step.Key, step.State))
+}
+
+func instanceReportMatches(report fixture.InstanceReport, step fixture.Step) bool {
+	settings := report.Settings
+	if settings == nil || settings.Revision != *step.Revision {
+		return false
+	}
+	key, ok := settings.Keys[step.Key]
+	if !ok || key.State != step.State || (step.Reason != "" && key.Reason != step.Reason) {
+		return false
+	}
+	if step.Entry == nil {
+		return true
+	}
+	for _, entry := range key.Entries {
+		if entry.Index == step.Entry.Index {
+			return entry.State == step.Entry.State && (step.Entry.Reason == "" || entry.Reason == step.Entry.Reason)
+		}
+	}
+	return false
+}
+
+// boundApproval is an approval an awaitApproval step bound to a label.
+type boundApproval struct {
+	id           string
+	conversation string
+}
+
+// awaitApproval waits, bounded by withinMs, until an approval opens in the
+// named conversation that no earlier step bound, and binds its id to `as`
+// (#3416). The run log gets the label, the id and the conversation.
+func (r *Runner) awaitApproval(ctx context.Context, step fixture.Step) string {
+	conversation, ok := r.script.Conversations[step.Conversation]
+	if !ok {
+		return "no such conversation"
+	}
+	var found string
+	opened := func() bool {
+		r.ringMu.Lock()
+		defer r.ringMu.Unlock()
+		for _, row := range r.host.OpenedApprovals() {
+			if row.ConversationID != conversation.ID || r.boundLocked(row.ID) {
+				continue
+			}
+			found = row.ID
+			return true
+		}
+		return false
+	}
+	if miss := r.waitFor(ctx, step.WithinMs, opened, "no approval opened in "+step.Conversation); miss != "" {
+		return miss
+	}
+	r.ringMu.Lock()
+	r.approvals[step.As] = boundApproval{id: found, conversation: step.Conversation}
+	r.ringMu.Unlock()
+	r.host.LogStep("awaitApproval", slog.String("label", step.As), slog.String("approval", found),
+		slog.String("conversation", conversation.ID))
+	return ""
+}
+
+func (r *Runner) boundLocked(id string) bool {
+	for _, bound := range r.approvals {
+		if bound.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+// decideApproval answers or expires a bound approval as the platform does: the
+// answer message (or the expiry note) is appended and the asking agent rung with
+// it, and that ring becomes the conversation's current request for the steps
+// after it.
+func (r *Runner) decideApproval(step fixture.Step) string {
+	r.ringMu.Lock()
+	bound, ok := r.approvals[step.Approval]
+	r.ringMu.Unlock()
+	if !ok {
+		return "no approval is bound to " + step.Approval
+	}
+	var err error
+	if step.Step == "answerApproval" {
+		err = r.host.AnswerApproval(bound.id, step.Verdict)
+	} else {
+		err = r.host.ExpireApproval(bound.id)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	if ring, rung := r.host.LastApprovalRing(); rung {
+		r.ringMu.Lock()
+		r.lastRing = ring.RequestID
+		r.lastOnConversation[bound.conversation] = ring.RequestID
+		r.ringMu.Unlock()
+	}
+	return ""
 }

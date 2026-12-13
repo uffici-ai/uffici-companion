@@ -1,0 +1,7 @@
+{
+	"reason": "a read consumes nothing, so it never answers granted (#3416)",
+	"value": {
+		"state": "granted",
+		"action": "npm install --save-dev vitest"
+	}
+}

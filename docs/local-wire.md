@@ -41,7 +41,7 @@ formatted, and a decoder error names a schema location, never a value.
 
 ## The frames
 
-Ten types. Every frame carries `v` (the protocol version, `1`) and `type`.
+Twelve types. Every frame carries `v` (the protocol version, `1`) and `type`.
 
 ### `hello` — both directions, two shapes
 
@@ -77,6 +77,14 @@ credential — and the plugin clips each name to 64 characters and each list to
 its bound itself, so its report can never be the reason a hello is refused. A
 plugin that omits `drift` is one that predates it.
 
+A plugin running a dedicated instance adds a fourth kind, `instance`: the
+instance's own drift, by code — at most 16, each a lowercase word of letters,
+digits and underscores from a closed list the plugin's harness package defines
+(for example `config_hash`), never a path or a file name. It is what the drift
+check read when the instance last started, with what the plugin has found since,
+and it is absent until the instance has started once. `uffici doctor` prints it
+only when the plugin sends it.
+
 `harnessSupport`, optional, is the harness versions this plugin release supports
 and its verdict on `harnessVersion` against them: `range` (the supported versions
 in the plugin's own words, at most 64 characters) and `supported` (a boolean,
@@ -98,6 +106,21 @@ transfer of a request inside its conversation's folder (see
 nothing and gets nothing; an unknown capability, and an unknown top-level key, is
 ignored and dropped, never a reason to refuse the hello — the plugin sends its
 hello before it has seen the companion's, so it cannot gate one on the other.
+`harnessSettings: {}` asks the companion to relay the agent's harness settings —
+the block a person saved for the agent in Uffici — in its hello and as
+[`settings`](#settings--companion--plugin) frames; a plugin without it is
+sent neither.
+
+`instance`, optional and gated on nothing, is the instance's facts as the plugin
+knows them, sent on every hello: `model`, the model id the instance runs
+(at most 64 characters matching `^[A-Za-z0-9._:-]+$`, left out when the plugin
+cannot name one), and `adapterVersion`, the harness adapter's version (at most 32
+characters matching `^[0-9A-Za-z.+-]+$`). The companion relays both unread on its
+connect facts to the agent's page, only when the platform announced
+`instanceFacts`; any other key inside `instance` is dropped, never a reason to
+refuse the hello, and a value outside its bounds is dropped downstream. Never the
+account, its plan or workspace, the organization, an address or the kind of
+sign-in.
 
 **Companion → plugin**: `companionVersion`, and once known, `agentSlug` and
 `orgSlug`. `features`, optional, lists what this companion can carry beyond what
@@ -114,8 +137,36 @@ plugin's `conversationFolders` capability and serves [`files.folder`](#filesfold
 every `localPath` is then relative to the request's conversation's folder instead.
 A plugin that does not see it never sends `files.folder` and relies on no
 per-conversation resolution. `statusReport` means the plugin may call
-[`status.report`](#statusreport). An absent list means none, and a plugin ignores
+[`status.report`](#statusreport). `harnessSettings`, announced only to a plugin
+that declared the capability of that name, means the companion relays the agent's
+harness settings; `instanceReport` means the plugin may call
+[`instance.report`](#instancereport). `instanceModels`, only ever beside
+`instanceReport`, means a report may carry `models`; a companion without it
+refuses the field. `catalogRefresh`, only ever beside `instanceModels`, means the
+companion relays a [`refresh`](#refresh--companion--plugin) frame each time Uffici
+asks the machine to read its model catalog again, and a report may carry
+`catalogRefresh`; a companion without it refuses the field. `approvals` means the plugin may call the three
+[`approvals.*`](#approvalsopen-approvalsread-approvalsclaim) ops. `reconcile` means the plugin may call
+[`conversations.status` and `files.remove_folder`](#conversationsstatus-filesremove_folder). An absent list means none, and a plugin ignores
 a name it does not know.
+
+`organizationId` names the organization the agent stands in, an opaque id: the one the
+companion's workspace was last used under, else Uffici's newest answer; absent when the
+companion knows none. When the agent moves to another organization, the companion
+removes the old organization's working folders before it accepts a ring or hands over a
+brief, and starts the plugin again, whose next hello names the new organization. A
+plugin that recorded another organization for its harness instance clears that instance
+— its harness sessions and its sign-in — before it answers a brief; an absent id is no
+change.
+
+`harnessSettings`, sent only to a plugin that declared the capability and only once
+the companion knows a block, is the latest harness settings Uffici saved for the
+agent, built at the moment this hello is sent: `agentId` and `organizationId` (opaque
+ids, relayed as they came), `revision` (an integer, a higher one replacing a lower
+one) and `settings` (a JSON object holding every key the agent's kind declares, `{}`
+for a kind with none). The companion checks only that `settings` is an object, the
+ids are non-empty and the block is at most 16 KiB; it never reads a key of it, never
+validates it and never writes it to disk or a log line. The plugin validates it.
 
 ### `ready` — plugin → companion
 
@@ -251,6 +302,30 @@ the card moved to another lane's agent), `archived` (the card was archived) or
 - 🔴 It withdraws NO request: an open one was cancelled by its own `cancel` first. A `release` is never answered.
 - Additive: a plugin that predates it ignores an unknown frame type, as every reader must.
 
+### `settings` — companion → plugin
+
+The agent's harness settings changed: `agentId`, `organizationId`, `revision`
+and `settings`, the same four fields as the hello's `harnessSettings`, relayed unread.
+
+- Sent only to a plugin whose hello declared `capabilities.harnessSettings`, after the companion's hello, for every block whose revision or organization differs from the last one the companion had — the same block delivered again after a reconnect to Uffici sends nothing.
+- A block that changed after the companion's hello was built follows that hello at once, so none is lost between the two; a plugin that attaches later receives the latest block in its hello.
+- 🔴 Never answered. A failed send is logged with the frame type only and never retried: the next hello carries the block.
+- Additive: a plugin that predates it ignores an unknown frame type, as every reader must.
+
+### `refresh` — companion → plugin
+
+A person asked the agent's machine to read its harness's model catalog again:
+`refreshId`, a positive integer, higher for a later ask. The plugin reads the
+catalog the way it did at start — no prompt, no model call — and answers with an
+[`instance.report`](#instancereport) whose `catalogRefresh.answered` is this
+`refreshId` and whose `catalogRefresh.changed` says whether its catalog changed,
+sent even when the catalog did not change.
+
+- Relayed unread, once per ask Uffici sends, only by a companion whose hello lists `catalogRefresh`, and only to a plugin whose last `instance.report` carried `catalogRefresh` — a plugin that never said it answers refreshes is never sent one.
+- With no plugin connected the ask is dropped, never queued: the person's page says the machine gave no answer, and they can ask again.
+- 🔴 Never answered on this wire. A failed send is logged with the frame type only and never retried.
+- Additive: a plugin that predates it ignores an unknown frame type, as every reader must.
+
 ### `call` — plugin → companion
 
 One platform control-plane operation, through the companion. Fields: `callId`, `op`, `deadlineMs`, and an optional object `payload`.
@@ -321,7 +396,7 @@ by the organization rather than by the agent. Every op is bound to the request t
 plugin is answering, like a tool call — a `requestId` the companion did not deliver is
 refused with `not_permitted` and nothing is sent — and each is sent at most once.
 
-- **`memory.recall`** `{requestId, query, limit?, deadlineMs?}` → `{hits, degraded, missing?}`. Every level the conversation sits under is searched — the organization, its folders, the conversation — and each hit names its `level` (`conversation`, `folder` or `organization`), never a folder. Of two near-duplicates the closer level wins. `distance` is `null` when full text found the hit; `degraded: true` says full text stood in for some or all of the answer, and `missing: ["embeddings"]` that the query itself could not be embedded. An empty `hits` with neither flag means nothing matched.
+- **`memory.recall`** `{requestId, query, limit?, deadlineMs?, trigger?}` → `{hits, degraded, missing?}`. `trigger` says who asked: `prefetch` for the plugin's own recall before a turn, `model` (the default) for the agent's call; Uffici shows the first as recalled before answering. A companion whose hello lists `recallTrigger` takes it — send it only then, because an older companion refuses the field and the recall with it. Every level the conversation sits under is searched — the organization, its folders, the conversation — and each hit names its `level` (`conversation`, `folder` or `organization`), never a folder. Of two near-duplicates the closer level wins. `distance` is `null` when full text found the hit; `degraded: true` says full text stood in for some or all of the answer, and `missing: ["embeddings"]` that the query itself could not be embedded. An empty `hits` with neither flag means nothing matched.
 - 🔴 **`deadlineMs` is the plugin's whole budget**, and the companion answers inside it: it keeps a margin back and hands Uffici a shorter deadline still, so the answer arrives before a harness's own bound on the call. A deadline it misses is answered `upstream_failed` with a sentence saying memory could not be checked — never an empty recall that reads as "nothing remembered".
 - **`memory.remember`** `{requestId, text}` → `{urn}` — ONE fact about the work, on the request's conversation. There is no level: an agent writes where it is, and a person promotes.
 - **`memory.forget`** `{requestId, urn, replacementUrn?}` → `{urn, supersededBy}` — MARKS a fact an agent wrote in this conversation superseded, by a newer fact of this conversation or by the request. It never deletes; anything else is refused, carried as `upstream_failed` with Uffici's class `forget_refused` in `upstream`.
@@ -329,6 +404,21 @@ refused with `not_permitted` and nothing is sent — and each is sent at most on
 - A failure is answered as it came, `upstream_failed` with Uffici's class in `upstream` and its sentence as the `instruction`, for the agent to relay.
 - Facts, queries and hits never reach a log line. The companion logs one line per op: the op, the request and the class.
 - Sent only to a companion whose `hello` lists the `memory` feature, which it announces only when it serves all four.
+
+#### `approvals.open`, `approvals.read`, `approvals.claim`
+
+A person's approval for the harness's own command — one the harness would run
+outside its sandbox. Every op is bound to the request the plugin is answering, like
+a tool call: a `requestId` the companion did not deliver is `not_permitted` and
+nothing is sent. Uffici decides everything: whether the agent may ask at all,
+whether anyone is present to answer, and the sentence the agent relays.
+
+- **`approvals.open`** `{requestId, kind, action}` → one of `{state: "opened", approvalId, instruction}`, `{state: "already_open", approvalId, sameAction, instruction}` or `{state: "refused", class, instruction}`. `kind` is `harness_command`; `action` is the command's text exactly as it will run. Uffici refuses an action that is empty, not well-formed or longer than 8,192 code points (`invalid_action`, `action_too_long`), an agent set never to ask (`approvals_off`), a request nobody can answer (`ask_unavailable`) and an organization paused on its terms (`terms_overdue`). One approval is pending per conversation: the same action again answers `already_open` with `sameAction: true`, another action `sameAction: false`. Unless refused, the agent relays `instruction` and ends its turn; it is rung again when a person answers, or when nobody did in time.
+- **`approvals.read`** `{requestId, approvalId}` → `{state: "usable", action}` or a state alone: `pending`, `consumed`, `expired`, `denied`, `not_found`. It changes nothing.
+- **`approvals.claim`** `{requestId, approvalId}` → `{state: "granted", action}`, `{state: "refused", class, instruction}` (`terms_overdue`, `approvals_off`) or a state alone. Call it only at the moment the harness asks to run the command, and run exactly the `action` it returns. 🔴 A grant is granted **once**, from any request of the agent in that conversation; a repeat claim answers `consumed`. A claim whose answer is lost has spent the grant, and the agent asks again.
+- The `action` comes back only through a `usable` read or a `granted` claim. The companion never logs it: one line per op carries the op, the request, the approval, the state and the action's length.
+- A failure is answered `upstream_failed` with Uffici's class in `upstream` and its sentence as the `instruction`. Uffici's class `unsupported` means approvals are not available on this platform yet: the plugin treats the harness's command as one no person can approve.
+- Sent only to a companion whose `hello` lists the `approvals` feature.
 
 #### `files.download`, `files.upload`
 
@@ -377,9 +467,34 @@ With the capability, every transfer of a request resolves inside that folder:
 - Partial downloads stay in the companion's own `.uffici/partial`; nothing of one
   conversation is ever created inside another's folder.
 
+#### `conversations.status`, `files.remove_folder`
+
+The machine's housekeeping, served together and announced as the `reconcile`
+feature only when both are: a plugin learns which of the conversations it holds
+sessions for were deleted for good, or are no longer the agent's, and has their
+working folders removed. Neither is bound to a request.
+
+- `conversations.status` — `{conversationIds}` (1 to 200 canonical lower-case
+  UUIDs) → `{statuses}`, one of `live`, `trashed`, `purged`, `left` or `unknown`
+  per id. The companion asks Uffici and returns its answer unread; when Uffici
+  cannot be asked the op answers `upstream_failed`, which a plugin reads as
+  `unknown` for every id. `unknown` never removes anything.
+- `files.remove_folder` — `{conversationId}` → `{removed, reason?}`. 🔴 The
+  companion never acts on the plugin's word: an id that is not a canonical
+  lower-case UUID is `invalid_id`; while the companion holds an open request for
+  that conversation it is `request_open`; it asks Uffici ITSELF for that one id
+  and removes only on `purged` or `left`, else `not_removable` (a link or a file
+  where the folder should be is `not_removable` too); Uffici unreachable or a
+  removal that failed is `unavailable`. It removes
+  `<workspace>/conversations/<conversationId>/` and nothing else, through the
+  workspace's root; a folder already gone answers `removed: true`.
+
+A plugin removes a conversation's own session before it asks for the folder, and
+tries again on its next pass whatever step was refused.
+
 #### `status.report`
 
-`{ready, reason?}` → `{}`: the plugin's statement that its harness instance —
+`{ready, reason?, detail?}` → `{}`: the plugin's statement that its harness instance —
 the harness as installed on this machine — can answer, or cannot and why.
 Accepted at any time after the `hello`, before or after `ready`; it carries no
 `requestId`. `reason` is required exactly when `ready` is false, and is one of
@@ -395,7 +510,14 @@ five closed codes, each about the instance and never about one turn:
   or the plugin could not name a session before its first prompt. Reported at
   once, never at the next start.
 
-A plugin's own log line, not the code, names which cause it was.
+A plugin's own log line, not the code, names which cause it was. Beside a
+`reason`, a plugin may send `detail`: one lower-case word of its own closed
+vocabulary naming which part of the instance is at fault (for `drift`, its drift
+kind, such as `unknown_file`), never a file name or a path — and only to a
+companion whose hello lists `statusDetail`, since an older companion refuses the
+field and the whole report with it. The companion keeps it
+in the state file and `uffici doctor` prints it with the reason; it never
+interprets it.
 
 `{ready: false}` makes the companion treat the plugin, for delivery, exactly as
 one that has not sent `ready`: no brief is sent, a ring is held, and a held ring
@@ -415,6 +537,49 @@ with the code, `info` `plugin ready again` on the return. The `ready` frame,
 when no report was made, counts as `{ready: true}`.
 
 Sent only to a companion whose `hello` lists the `statusReport` feature.
+
+#### `instance.report`
+
+`{signInState, settingsInForce?}` → `{}`: the instance's sign-in state —
+`unknown` (until its first session opens, and again after a sign-in completes),
+`signed_in` or `not_signed_in` — and the harness settings in force, which the
+companion relays unread on its connect facts to the agent's page. Sent once after
+`ready` or the first `status.report`, and again whenever either differs from what
+was last sent; it carries no `requestId`. `settingsInForce` is `{revision,
+openAnswers?, lastRefused?, keys}`:
+
+- `revision` — the revision of the block in force;
+- `openAnswers` — 0–64, the answers the plugin waits for before a restart, present only while a key is `waiting`;
+- `lastRefused` — `{revision, reason: "stale_revision"}`, the last block refused because its revision was lower than the last applied;
+- `keys` — at most 16, each key matching `^[a-z][A-Za-z0-9.]{0,63}$`, each `{state, reason?, value?, entries?}`: `state` one of `in_force`, `waiting` (a restart is pending), `refused` and `unknown_key`; `reason`, exactly on a `refused` key, one of `invalid`, `not_offered`, `no_effect`, `entry_refused`, `companion_outdated`; `value`, an `enum` key's value in force (at most 64 characters matching `^[A-Za-z0-9._:-]+$`), never on `waiting` or `unknown_key`; `entries`, a path-list key's, at most 8 `{index, state, reason?}` by the saved list's index, `state` `in_force` or `refused`, a refused entry's `reason` one of `missing`, `not_a_folder`, `denied_root`, `nested`, `moved`.
+
+🔴 NEVER a path, a digest of a path, a URL or free text — the schema closes every
+object, so a report carrying one is answered `malformed_payload`. Never the account,
+its plan or workspace, the organization, an address, the kind of sign-in, or a key's
+last characters. The companion keeps the last report per connection, cleared when
+the plugin disconnects, and a change reconnects its doorbell once at the next
+heartbeat, carrying the facts as they are then. A report differing only in
+`settingsInForce.openAnswers` is not a change: the count moves with every answer
+while a restart is pending, so it reaches the platform with the next reconnect
+made for any other reason. `openAnswers` is the one field of `settingsInForce`
+the companion looks at, and only to leave it out of that comparison.
+
+`models`, optional, is the harness's model catalog: at most 32 models, each an
+`id` and its reasoning `efforts` in the harness's order (at most 8, lower-case
+tokens) — never a display name, a description or other text the harness's vendor
+wrote. The companion relays it unread with the other facts, and a changed catalog
+is a change like any other. Sent only to a companion whose `hello` lists the
+`instanceModels` feature.
+
+`catalogRefresh`, optional, is `{answered?, changed?}`: present when the plugin
+answers [`refresh`](#refresh--companion--plugin) frames. `answered` — a positive
+integer — is the `refreshId` of the last one it answered, and `changed` whether the
+plugin's own catalog changed with that answer; both are kept on every later
+report. The companion relays it unread with the other facts; a report whose
+`answered` moved is a change like any other. Sent only to a companion whose
+`hello` lists the `catalogRefresh` feature.
+
+Sent only to a companion whose `hello` lists the `instanceReport` feature.
 
 ### `result` — companion → plugin
 

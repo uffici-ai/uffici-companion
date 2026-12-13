@@ -105,7 +105,7 @@ func CloseReasons() []CloseReason {
 
 // FrameTypes lists every frame `type` value.
 func FrameTypes() []string {
-	return []string{"hello", "ready", "brief", "ack", "opener", "post", "done", "cancel", "release", "call", "result"}
+	return []string{"hello", "ready", "brief", "ack", "opener", "post", "done", "cancel", "release", "call", "result", "settings", "refresh"}
 }
 
 // CallErrorClass is a `result` error's class: transport concerns only, a closed
@@ -222,6 +222,17 @@ type PluginHello struct {
 	// the PLUGIN's choice, because a harness's needs are its plugin's to know.
 	// Optional — an older plugin asks nothing.
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
+	// Instance is the instance's facts as the plugin knows them (#3432): the
+	// model id and the adapter's version, relayed unread to the agent's page.
+	// Optional and gated on nothing; any other key inside it is dropped by
+	// decoding into this struct, never a reason to refuse the hello.
+	Instance *Instance `json:"instance,omitempty"`
+}
+
+// Instance is the plugin's hello's `instance`: relayed, never read (#3432).
+type Instance struct {
+	Model          string `json:"model,omitempty"`
+	AdapterVersion string `json:"adapterVersion,omitempty"`
 }
 
 // Capabilities is what a plugin asks of the companion beyond every v1 plugin.
@@ -232,6 +243,10 @@ type Capabilities struct {
 	// ConversationFolders asks for every file op to resolve inside the folder of
 	// the request's conversation, and for `files.folder` (#3255).
 	ConversationFolders bool `json:"conversationFolders,omitempty"`
+	// HarnessSettings asks for the agent's harness settings to be relayed
+	// (#3433): in the companion's hello and as `settings` frames. An empty
+	// object on the wire; present means asked.
+	HarnessSettings *struct{} `json:"harnessSettings,omitempty"`
 }
 
 // PrefetchAttachments is the plugin's prefetch budget, in bytes per brief.
@@ -261,6 +276,9 @@ type Drift struct {
 	Channels []string `json:"channels"`
 	// LocalMemory names the settings that keep a memory of the harness's own.
 	LocalMemory []string `json:"localMemory"`
+	// Instance is a dedicated instance's own drift, by code (#3421): nil from a
+	// plugin that has no instance, or predates the field.
+	Instance []string `json:"instance,omitempty"`
 }
 
 // String redacts the token so the struct is safe to format.
@@ -282,7 +300,58 @@ type CompanionHello struct {
 	// (#2673): every `localPath` on the wire is relative to it. Sent beside the
 	// `files` feature.
 	Workspace string `json:"workspace,omitempty"`
+	// OrganizationID is the organization the agent stands in (#3427): the one the
+	// workspace was last used under. Absent when the companion knows none.
+	OrganizationID string `json:"organizationId,omitempty"`
+	// HarnessSettings is the latest block the companion knows (#3433), built at
+	// the moment this hello is sent; only to a plugin that declared the
+	// capability of that name. Relayed unread.
+	HarnessSettings *HarnessSettingsBlock `json:"harnessSettings,omitempty"`
 }
+
+// HarnessSettingsBlock is the harness settings as relayed (#3433): two opaque
+// ids, a revision and the block itself, never read by the companion.
+type HarnessSettingsBlock struct {
+	AgentID        string          `json:"agentId"`
+	OrganizationID string          `json:"organizationId"`
+	Revision       int             `json:"revision"`
+	Settings       json.RawMessage `json:"settings"`
+}
+
+// Settings carries a changed block to the plugin (#3433). Never answered.
+type Settings struct {
+	Envelope
+	AgentID        string          `json:"agentId"`
+	OrganizationID string          `json:"organizationId"`
+	Revision       int             `json:"revision"`
+	Settings       json.RawMessage `json:"settings"`
+}
+
+// Refresh asks the plugin to read its harness's model catalog again (#3606)
+// and answer with an `instance.report` carrying the id. Never answered.
+type Refresh struct {
+	Envelope
+	RefreshID int64 `json:"refreshId"`
+}
+
+// FeatureHarnessSettings says the companion relays the agent's harness
+// settings (#3433). Announced only to a plugin whose hello declared the
+// capability of the same name.
+const FeatureHarnessSettings = "harnessSettings"
+
+// FeatureInstanceReport says the plugin may call `instance.report` (#3432).
+const FeatureInstanceReport = "instanceReport"
+
+// FeatureInstanceModels says an `instance.report` may carry `models`, the
+// harness's model catalog (#3605). Announced only beside FeatureInstanceReport;
+// a companion without it refuses the field, so a plugin never sends it there.
+const FeatureInstanceModels = "instanceModels"
+
+// FeatureCatalogRefresh says the companion relays a `refresh` frame each time
+// Uffici asks the machine to read its model catalog again, and that an
+// `instance.report` may carry `catalogRefresh` (#3606). Announced only beside
+// FeatureInstanceModels.
+const FeatureCatalogRefresh = "catalogRefresh"
 
 // FeatureQuestion says a post may carry a question (#2232).
 const FeatureQuestion = "question"
@@ -318,9 +387,31 @@ const FeatureFiles = "files"
 // Announced only beside FeatureFiles, and only when `files.folder` is served.
 const FeatureConversationFolders = "conversationFolders"
 
+// FeatureReconcile says the plugin may call `conversations.status` and
+// `files.remove_folder` (#3427): learn which of its conversations were deleted for
+// good or are no longer the agent's, and remove their working folders. Announced
+// only when both are served.
+const FeatureReconcile = "reconcile"
+
 // FeatureStatusReport says the plugin may call `status.report` (#3255): tell the
 // companion its harness instance cannot answer, and why.
 const FeatureStatusReport = "statusReport"
+
+// FeatureStatusDetail says a `status.report` may carry `detail` (#3515): a
+// plugin sends the field only to a companion that announced this, because an
+// older companion's schema refuses it and the whole report with it.
+const FeatureStatusDetail = "statusDetail"
+
+// FeatureRecallTrigger says a `memory.recall` may carry `trigger` (#3509):
+// `prefetch` when the plugin recalled before the agent answered. Announced only
+// beside FeatureMemory; a plugin sends the field only to a companion that
+// announced this, because an older companion's schema refuses it.
+const FeatureRecallTrigger = "recallTrigger"
+
+// FeatureApprovals says the plugin may call the three `approvals.*` ops (#3416):
+// open an approval for the harness's own command, read it, claim its grant.
+// Announced only when all three are served.
+const FeatureApprovals = "approvals"
 
 // Cause is the recorded human cause a request answers.
 type Cause struct {

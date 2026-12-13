@@ -12,6 +12,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/memory"
 	memtransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/memory"
 	"github.com/uffici-ai/uffici-companion/internal/requests"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -97,7 +98,7 @@ func (r *rig) attach(t *testing.T, token string) *memtransport.Conn {
 	// PROCESSES the frame, after its hello is already on the wire. A test that
 	// acts on the manager before then races it — a release is dropped, a ring is
 	// held — so return only once the attach is observed (#2571, ledger class 24).
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for !r.manager.Attached() {
 		if time.Now().After(deadline) {
 			t.Fatal("the surface never attached the plugin after its ready")
@@ -137,7 +138,7 @@ func receiveWithin(t *testing.T, conn *memtransport.Conn, window time.Duration) 
 
 func receive(t *testing.T, conn *memtransport.Conn) map[string]any {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testwait.Eventually)
 	defer cancel()
 	raw, err := conn.Receive(ctx)
 	if err != nil {
@@ -156,7 +157,7 @@ func waitClosed(t *testing.T, conn *memtransport.Conn) string {
 	select {
 	case <-conn.Closed():
 		return conn.CloseReason()
-	case <-time.After(2 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("the surface never closed the connection")
 		return ""
 	}
@@ -191,8 +192,27 @@ func TestOnHelloHearsOnlyAcceptedHellos(t *testing.T) {
 	}
 	select {
 	case <-heard:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testwait.Eventually):
 		t.Fatal("an accepted hello was not heard")
+	}
+}
+
+// A refused hello frees the plugin slot BEFORE its connection is closed: a
+// plugin that sees the close and dials again at once must never be refused
+// `already_attached` by the connection that was already refused (CI saw it).
+func TestARefusedHelloFreesTheSlotBeforeTheClose(t *testing.T) {
+	r := newRig(t)
+	held := make(chan bool, 1)
+	r.surface.beforeClose = func(slotHeld bool) { held <- slotHeld }
+	refused := r.dial(t, "the-wrong-token-------------------", true)
+	waitClosed(t, refused)
+	if <-held {
+		t.Fatal("the refused connection was closed while it still held the plugin slot")
+	}
+	r.surface.beforeClose = nil
+	conn := r.dial(t, testToken, true)
+	if frame := receive(t, conn); frame["type"] != "hello" {
+		t.Fatalf("the next plugin was answered %v, want hello", frame["type"])
 	}
 }
 
@@ -338,7 +358,7 @@ func TestAWholeTurnTravelsTheWire(t *testing.T) {
 	send(t, conn, map[string]any{"v": 1, "type": "post", "requestId": "req_1", "text": "the invoice is filed"})
 	send(t, conn, map[string]any{"v": 1, "type": "done", "requestId": "req_1", "outcome": "answered"})
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for {
 		offset, err := r.host.OffsetOf("conv_1")
 		if err != nil {
@@ -682,12 +702,12 @@ func TestAHarnessRestartIsHandedTheAcknowledgedRequestAndAReconnectIsNot(t *test
 			// unacknowledged — which every reconnect is owed, the same process included.
 			select {
 			case <-acks.acked:
-			case <-time.After(2 * time.Second):
+			case <-time.After(testwait.Eventually):
 				t.Fatal("the manager never handled the ack")
 			}
 			// Hermes goes away mid-turn.
 			_ = first.Close("gone")
-			deadline := time.Now().Add(2 * time.Second)
+			deadline := time.Now().Add(testwait.Eventually)
 			for r.manager.Attached() {
 				if time.Now().After(deadline) {
 					t.Fatal("the surface never noticed the plugin left")
@@ -729,8 +749,10 @@ func TestAQuestionIsAdvertisedAndRelayed(t *testing.T) {
 	conn := r.dial(t, testToken, true)
 	hello := receive(t, conn)
 	features, _ := hello["features"].([]any)
-	if len(features) != 3 || features[0] != "question" || features[1] != "redelivery" || features[2] != "statusReport" {
-		t.Fatalf("the companion's hello lists %v, want [question redelivery statusReport] — this rig serves no tool ops", hello["features"])
+	if len(features) != 7 || features[0] != "question" || features[1] != "redelivery" || features[2] != "statusReport" ||
+		features[3] != "statusDetail" || features[4] != "instanceReport" || features[5] != "instanceModels" ||
+		features[6] != "catalogRefresh" {
+		t.Fatalf("the companion's hello lists %v, want [question redelivery statusReport statusDetail instanceReport instanceModels catalogRefresh] — this rig serves no tool ops", hello["features"])
 	}
 	raw, _ := json.Marshal(hello)
 	if err := wire.Validate(raw); err != nil {
@@ -749,7 +771,7 @@ func TestAQuestionIsAdvertisedAndRelayed(t *testing.T) {
 		"v": 1, "type": "post", "requestId": "req_1", "text": "Which pump?",
 		"question": map[string]any{"id": "clarify_1", "choices": []string{"North", "South"}, "multiSelect": false},
 	})
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for len(r.host.Questions()) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the question never reached the host: the post went out as plain text")
@@ -814,7 +836,7 @@ func TestAPostsCitationsAndActivityReachTheHost(t *testing.T) {
 		"citations": []string{"urn:uffici:tool_call:42"},
 		"activity":  []map[string]string{{"tool": "web_extract", "summary": "Read the status page."}},
 	})
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for len(r.host.PostExtras()) == 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("the post's citations and activity never reached the host")
@@ -850,12 +872,17 @@ func TestMemoryIsAdvertisedOnlyWhenAllFourOpsAreServed(t *testing.T) {
 			conn := r.dial(t, testToken, true)
 			hello := receive(t, conn)
 			features, _ := hello["features"].([]any)
-			got := false
+			got, trigger := false, false
 			for _, feature := range features {
 				got = got || feature == wire.FeatureMemory
+				trigger = trigger || feature == wire.FeatureRecallTrigger
 			}
 			if got != tc.want {
 				t.Fatalf("features %v: memory advertised = %v, want %v", features, got, tc.want)
+			}
+			// #3509: `recallTrigger` rides exactly beside `memory`.
+			if trigger != tc.want {
+				t.Fatalf("features %v: recallTrigger advertised = %v, want %v", features, trigger, tc.want)
 			}
 			raw, _ := json.Marshal(hello)
 			if err := wire.Validate(raw); err != nil {
@@ -890,6 +917,41 @@ func TestRerunIsAdvertisedOnlyBesideToolsWhenServed(t *testing.T) {
 			}
 			if tools != tc.tools || rerun != tc.ran {
 				t.Fatalf("features %v: tools = %v, rerun = %v; want %v, %v", features, tools, rerun, tc.tools, tc.ran)
+			}
+			raw, _ := json.Marshal(hello)
+			if err := wire.Validate(raw); err != nil {
+				t.Fatalf("the hello fails its own schema: %v", err)
+			}
+		})
+	}
+}
+
+// 🔴 #3416: `approvals` is advertised exactly when ALL THREE approval ops are
+// served — a plugin told so asks a person before its harness runs a command, and
+// a claim answered `unknown_op` would strand a grant a person already gave.
+func TestApprovalsAreAdvertisedOnlyWhenAllThreeOpsAreServed(t *testing.T) {
+	serve := func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage("{}"), nil }
+	for name, tc := range map[string]struct {
+		calls map[string]CallHandler
+		want  bool
+	}{
+		"all three": {map[string]CallHandler{
+			wire.OpApprovalsOpen: serve, wire.OpApprovalsRead: serve, wire.OpApprovalsClaim: serve,
+		}, true},
+		"no claim": {map[string]CallHandler{wire.OpApprovalsOpen: serve, wire.OpApprovalsRead: serve}, false},
+		"none":     {map[string]CallHandler{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRigWith(t, Options{Calls: tc.calls})
+			conn := r.dial(t, testToken, true)
+			hello := receive(t, conn)
+			features, _ := hello["features"].([]any)
+			got := false
+			for _, feature := range features {
+				got = got || feature == wire.FeatureApprovals
+			}
+			if got != tc.want {
+				t.Fatalf("features %v: approvals advertised = %v, want %v", features, got, tc.want)
 			}
 			raw, _ := json.Marshal(hello)
 			if err := wire.Validate(raw); err != nil {

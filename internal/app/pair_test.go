@@ -101,13 +101,14 @@ func TestPairingDeliversTheKeyToItsFileAndNeverPrintsIt(t *testing.T) {
 	if refusals := double.Refusals(); len(refusals) != 0 {
 		t.Fatalf("the double refused: %v", refusals)
 	}
-	// The files the run left: the instance id and the key — nothing temporary.
+	// The files the run left: the instance id, the key and the mark that the companion
+	// created the home (for `uffici uninstall`) — nothing temporary.
 	entries, _ := os.ReadDir(config.Home)
 	var names []string
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	if strings.Join(names, ",") != "agent-key,instance-id" {
+	if strings.Join(names, ",") != ".uffici-created,agent-key,instance-id" {
 		t.Fatalf("the home holds %v", names)
 	}
 }
@@ -355,7 +356,9 @@ func TestARefusedPortalCodeWritesNoKeyAndSaysToGetANewCommand(t *testing.T) {
 	if code != ExitConfig {
 		t.Fatalf("exit %d, want ExitConfig:\n%s", code, out.String())
 	}
-	if !strings.Contains(out.String(), "get a new command from the agent's page in the portal") {
+	// #3514: a code replaced by a newer command is refused like an expired one, so
+	// the sentence names every cause.
+	if !strings.Contains(out.String(), "it was used, replaced by a newer command from the portal, or expired. Get a new command from the agent's page in the portal") {
 		t.Fatalf("output:\n%s", out.String())
 	}
 	if _, err := os.Stat(filepath.Join(config.Home, AgentKeyFile)); !os.IsNotExist(err) {

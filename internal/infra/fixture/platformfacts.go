@@ -28,8 +28,12 @@ type factsState struct {
 	features          []string
 	connectFacts      contracts.ConnectFacts
 	connects          []ConnectRecord
-	statuses          map[string]contracts.ConversationStatus
-	refuseStatuses    bool
+	// lastInstance is the instance's facts as last set, and reports every
+	// change of them logged (#3432).
+	lastInstance   *contracts.InstanceFacts
+	reports        []InstanceReport
+	statuses       map[string]contracts.ConversationStatus
+	refuseStatuses bool
 }
 
 func newFactsState(script *Script) factsState {
@@ -75,11 +79,25 @@ func (h *Host) Organization() (string, bool) {
 	return h.platform.answered, h.platform.answered != ""
 }
 
-// SetConnectFacts sets what the next doorbell opening records.
+// SetConnectFacts sets what the next doorbell opening records, and logs one
+// `instance report` line when the instance's facts differ from the last it
+// logged (#3432).
 func (h *Host) SetConnectFacts(facts contracts.ConnectFacts) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.platform.connectFacts = facts
+	changed := !facts.Instance.Equal(h.platform.lastInstance)
+	h.platform.lastInstance = cloneInstance(facts.Instance)
+	var report *InstanceReport
+	if changed && facts.Instance != nil {
+		parsed := instanceReportOf(facts.Instance)
+		h.platform.reports = append(h.platform.reports, parsed)
+		report = &parsed
+	}
+	logger := h.logger
+	h.mu.Unlock()
+	if report != nil && logger != nil {
+		logger.Info("instance report", report.logAttrs()...)
+	}
 }
 
 // Connects is every doorbell opening, in order.

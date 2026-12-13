@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -349,6 +350,23 @@ func TestSetupTakesAPortalCodeIntoThePairingStep(t *testing.T) {
 	}
 }
 
+// 🔴 #3507: setup takes --verbose, which adds nothing a step's own line does
+// not say — the code never appears, in either case of it. (The timing itself
+// is internal/setup's stepclock_test.go.)
+func TestSetupTakesVerboseAndNeverPrintsTheCode(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := run([]string{"setup", "--home", t.TempDir(), "--no-service", "--dry-run", "--verbose", "--gateway-url", "https://agents.example", "--pairing-code", "k7qp-2xmd"}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "would pair with the code from the portal") {
+		t.Fatalf("the code did not reach the pairing step:\n%s", out.String())
+	}
+	if strings.Contains(strings.ToUpper(out.String()+errOut.String()), "K7QP") {
+		t.Fatalf("the code was printed:\n%s%s", out.String(), errOut.String())
+	}
+}
+
 // 🔴 The code can arrive in the environment (#3119), out of argv: setup pairs
 // with it, never prints it, and removes it before running anything else.
 func TestSetupTakesThePairingCodeFromTheEnvironment(t *testing.T) {
@@ -484,14 +502,16 @@ func TestUpgradeCheckReadsTheRecordAndTheLatestRelease(t *testing.T) {
 		// The latest path never replaces a development build unasked — the line still
 		// says the gateway named nothing.
 		{name: "no version named", answer: `{"channel":"develop","version":null}`, line: "(channel develop) names no version", code: 2},
-		// The gateway's version is a pin, for the companion and the plugin alike.
-		{name: "a version named", answer: `{"channel":"develop","version":"0.6.0-dev.1"}`, plugin: "0.6.0-dev.1", line: "version: 0.6.0-dev.1, named by the agents gateway", code: 10},
+		// 🔴 #3527: the gateway's version is told, never installed — a development
+		// build is still left alone unasked.
+		{name: "a version named", answer: `{"channel":"develop","version":"0.6.0-dev.1"}`, line: "runs 0.6.0-dev.1 (channel develop); with no version named, upgrade takes the latest stable release", code: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/repos/uffici-ai/uffici-for-hermes/releases/latest", "/repos/uffici-ai/uffici-companion/releases/latest":
-					_, _ = w.Write([]byte(`{"tag_name":"v0.5.0","assets":[]}`))
+				// "latest" is the web's redirect (#3639), never the API.
+				case "/uffici-ai/uffici-for-hermes/releases/latest", "/uffici-ai/uffici-companion/releases/latest":
+					http.Redirect(w, r, strings.TrimSuffix(r.URL.Path, "latest")+"tag/v0.5.0", http.StatusFound)
 				case "/v1/release":
 					_, _ = w.Write([]byte(tc.answer))
 				default:
@@ -509,8 +529,6 @@ func TestUpgradeCheckReadsTheRecordAndTheLatestRelease(t *testing.T) {
 			t.Setenv("UFFICI_CA_FILE", "")
 			t.Setenv("UFFICI_GATEWAY_URL", "")
 			var out, errOut bytes.Buffer
-			// Nothing pinned: the companion and the plugin both follow the gateway's
-			// answer — one train (a --version would pin both, #2382's review).
 			code := run([]string{"upgrade", "--home", home, "--check"}, &out, &errOut)
 			if code != tc.code || !strings.Contains(out.String(), tc.line) {
 				t.Fatalf("exit %d, want %d and %q:\n%s%s", code, tc.code, tc.line, out.String(), errOut.String())
@@ -662,5 +680,61 @@ func TestSetupPluginFlags(t *testing.T) {
 	if code := run([]string{"setup", "--plugin", "kit", "--plugin-dir", t.TempDir(), "--harness", "example", "--no-pair", "--home", t.TempDir()}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "carries no uffici-plugin.json") {
 		// A test binary is a development build: the folder is read, and refused.
 		t.Fatalf("--plugin-dir on a development build: exit %d\n%s%s", code, out.String(), errOut.String())
+	}
+}
+
+// `uffici downgrade` takes no version (#3527): one release back, and a second
+// run to go further.
+func TestDowngradeTakesNoVersion(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"downgrade", "0.4.0"}, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "downgrade takes no version") {
+		t.Fatalf("exit %d:\n%s", code, errOut.String())
+	}
+	errOut.Reset()
+	if code := run([]string{"downgrade", "--version", "0.4.0"}, &out, &errOut); code != 2 {
+		t.Fatalf("a --version flag was accepted: exit %d", code)
+	}
+}
+
+// With no setup record there is nothing to go back from, and nothing moves.
+func TestDowngradeWithoutARecordRefuses(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("UFFICI_GATEWAY_URL", "")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"downgrade", "--home", home, "--yes"}, &out, &errOut); code != 2 || !strings.Contains(out.String(), "no setup record") {
+		t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
+	}
+}
+
+// 🔴 #3537 review: downgrade's question reads the terminal with Enter as NO;
+// the restart question's Enter stays yes. Both through the real reader.
+func TestDowngradesQuestionTakesEnterAsNo(t *testing.T) {
+	answer := func(text string) func() (io.ReadCloser, error) {
+		return func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(text)), nil }
+	}
+	for text, want := range map[string]bool{"\n": false, "y\n": true, "no\n": false} {
+		if yes, answered := goBackConfirm(answer(text), io.Discard)("Go back one release? [y/N] "); yes != want || !answered {
+			t.Errorf("%q: yes=%v answered=%v", text, yes, answered)
+		}
+	}
+	if yes, answered := askOn(answer("\n"), io.Discard, true)("Restart? [Y/n] "); !yes || !answered {
+		t.Errorf("the restart question's Enter: yes=%v answered=%v", yes, answered)
+	}
+	noTerminal := func() (io.ReadCloser, error) { return nil, os.ErrNotExist }
+	if yes, answered := goBackConfirm(noTerminal, io.Discard)("Go back one release? [y/N] "); yes || answered {
+		t.Errorf("no terminal: yes=%v answered=%v", yes, answered)
+	}
+}
+
+// `uffici doctor --reset-settings` asks no gateway (#3431): with no plugin
+// installed it says there is nothing to reset and exits 1, never 0.
+func TestDoctorResetSettingsWithoutAPlugin(t *testing.T) {
+	t.Setenv("UFFICI_GATEWAY_URL", "")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"doctor", "--reset-settings", "--home", t.TempDir()}, &out, &errOut); code != 1 {
+		t.Fatalf("exited %d, want 1\nstdout: %s\nstderr: %s", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "reset") {
+		t.Fatalf("said: %s", out.String())
 	}
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
 	"github.com/uffici-ai/uffici-companion/internal/surface"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -130,7 +131,7 @@ func (h *fakeHost) OpenDownload(ctx context.Context, _ contracts.TransferGrant, 
 
 func newEngine(t *testing.T, host *fakeHost, options ...func(*Options)) (*Engine, *Workspace) {
 	t.Helper()
-	ws, err := OpenWorkspace(t.TempDir(), false, "")
+	ws, err := OpenWorkspace(t.TempDir(), false, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestNewRefusesAMissingHostAndClearsLeftoverPartials(t *testing.T) {
 	if _, err := New(Options{}); err == nil {
 		t.Fatal("an engine with no host was built")
 	}
-	ws, err := OpenWorkspace(t.TempDir(), false, "")
+	ws, err := OpenWorkspace(t.TempDir(), false, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -764,7 +765,7 @@ func TestAnEndedRequestTakesItsTransfersWithIt(t *testing.T) {
 			if ClassOf(err) != ClassCancelled {
 				t.Fatalf("answered %v", err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(testwait.Eventually):
 			t.Fatal("the transfer outlived its request")
 		}
 		if partials(t, ws) != 0 || engine.Active() != 0 {

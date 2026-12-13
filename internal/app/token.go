@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/uffici-ai/uffici-companion/internal/created"
 )
 
 // TokenFile is the wire token's name inside `$UFFICI_HOME`.
@@ -85,7 +87,7 @@ func EnsureToken(home, supplied string) (string, error) {
 }
 
 func mintToken(home, path string) (string, error) {
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	if err := created.MkdirAll(home, 0o700, home); err != nil {
 		return "", fmt.Errorf("creating %s: %w", home, err)
 	}
 	buf := make([]byte, tokenBytes)

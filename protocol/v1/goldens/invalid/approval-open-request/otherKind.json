@@ -1,0 +1,7 @@
+{
+	"reason": "a harness opens an approval for a command, never a file change or a host (#3416)",
+	"value": {
+		"kind": "file_change",
+		"action": "npm install --save-dev vitest"
+	}
+}

@@ -10,7 +10,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/uffici-ai/uffici-companion/internal/waits"
 )
 
 // MaxAssetBytes bounds every download: a plugin tarball is kilobytes, the
@@ -46,7 +50,18 @@ type Release struct {
 	// DevIdentity is the development switch's pattern (DevReleaseIdentityEnv),
 	// replacing the official signer; empty on every real machine.
 	DevIdentity string
+	// ListingRetryDelay is the wait between reads of a named release's listing
+	// that does not name the asset yet (#3524); zero is DefaultListingRetryDelay.
+	ListingRetryDelay time.Duration
 }
+
+// ListingAttempts bounds how many times a named release's listing is read
+// before its missing asset is reported (#3524): GitHub's read of a release by
+// tag can lag its own publication by a little, never by a run.
+const ListingAttempts = 3
+
+// DefaultListingRetryDelay is the wait between those reads.
+const DefaultListingRetryDelay = 2 * time.Second
 
 // version is the release's version without a leading `v` — THE one place it is
 // normalised (#3118 review), so a caller passing `v1.2.3` and one passing
@@ -86,14 +101,29 @@ func (r Release) Describe() string {
 	return fmt.Sprintf("%s/%s v%s", r.Owner, r.Repo, r.version())
 }
 
-// LatestVersion is the version of the repository's latest release, without its
-// `v`, read from the API's release listing (which answers a public repository
-// without a token, and a private one with it).
+// LatestVersion is the version of the repository's latest STABLE release,
+// without its `v`.
+//
+// 🔴 Without a token it is read from the web's `releases/latest` redirect
+// (`…/releases/tag/vX.Y.Z`), the way install.sh reads it (#3639): GitHub's
+// anonymous API allows 60 requests an hour per address, and every machine
+// behind one shared address spends the same 60. The API — which a private
+// repository needs, with its token — only when a token is configured.
 func (r Release) LatestVersion(ctx context.Context) (string, error) {
+	if r.Token == "" {
+		return r.latestFromRedirect(ctx)
+	}
 	if !secureOrigin(r.api()) {
 		return "", fmt.Errorf("%s is not https — a token or a download over plain http is refused (loopback excepted, for tests)", r.api())
 	}
-	raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/latest", r.api(), r.Owner, r.Repo), "application/vnd.github+json")
+	raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/latest", r.api(), r.Owner, r.Repo), "application/vnd.github+json", "the latest release's listing")
+	// GitHub's `releases/latest` is the newest STABLE release, and answers 404
+	// while there is none (#3527): nothing to install, never a prerelease.
+	if errors.Is(err, errNoSuchAsset) {
+		// A private repository answers a missing or wrong token with the same
+		// 404 (#3537 review): with a token configured, say it may be that.
+		return "", noStableError{repo: r.Repo, withToken: true}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -103,13 +133,69 @@ func (r Release) LatestVersion(ctx context.Context) (string, error) {
 	if err := json.Unmarshal(raw, &listing); err != nil || !strings.HasPrefix(listing.TagName, "v") {
 		return "", fmt.Errorf("the latest release of %s/%s names no version tag", r.Owner, r.Repo)
 	}
-	version := strings.TrimPrefix(listing.TagName, "v")
-	// A tag that is not a release version would compare as 0.0.0 and read as
-	// "a downgrade" or "current" — never trusted.
-	if _, ok := parseVersion(version); !ok {
-		return "", fmt.Errorf("the latest release of %s/%s is tagged %q, which is not a release version", r.Owner, r.Repo, listing.TagName)
+	return r.latestTag(listing.TagName)
+}
+
+// latestTag checks a latest release's tag: a tag that is not a release version
+// would compare as 0.0.0 and read as "a downgrade" or "current" — never trusted.
+func (r Release) latestTag(tag string) (string, error) {
+	version := strings.TrimPrefix(tag, "v")
+	if _, ok := parseVersion(version); !ok || !strings.HasPrefix(tag, "v") {
+		return "", fmt.Errorf("the latest release of %s/%s is tagged %q, which is not a release version", r.Owner, r.Repo, tag)
 	}
 	return version, nil
+}
+
+// latestFromRedirect asks the web origin for `releases/latest` and reads the
+// tag from where it redirects, without following it. With no stable release
+// GitHub redirects to the list of releases instead: never a guess, and never a
+// prerelease.
+func (r Release) latestFromRedirect(ctx context.Context) (string, error) {
+	if !secureOrigin(r.base()) {
+		return "", fmt.Errorf("%s is not https — a download over plain http is refused (loopback excepted, for tests)", r.base())
+	}
+	page := fmt.Sprintf("%s/%s/%s/releases/latest", r.base(), r.Owner, r.Repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, page, nil)
+	if err != nil {
+		return "", fmt.Errorf("building the request for %s: %w", r.Describe(), err)
+	}
+	client := *r.client()
+	// The redirect itself is the answer.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("fetching from %s: the request failed (%s)", r.Describe(), classify(err))
+	}
+	_ = resp.Body.Close()
+	if limited := rateLimitError(r.Describe(), resp, r.Token != ""); limited != nil {
+		return "", limited
+	}
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return "", noStableError{repo: r.Repo}
+	case resp.StatusCode < 300 || resp.StatusCode > 399:
+		return "", answeredError(r.Describe(), resp.StatusCode)
+	}
+	location, err := resp.Location()
+	if err != nil {
+		return "", fmt.Errorf("the latest release of %s/%s redirects nowhere", r.Owner, r.Repo)
+	}
+	// 🔴 The redirect stays on the origin asked (#3646 review): a location on
+	// another host names no release of ours. A renamed repository answers with
+	// a redirect to its new name, which is refused here too — the repositories
+	// read are fixed names, and a rename is a release of this program.
+	if origin, err := url.Parse(r.base()); err != nil || !strings.EqualFold(location.Host, origin.Host) {
+		return "", fmt.Errorf("the latest release of %s/%s redirects to another host", r.Owner, r.Repo)
+	}
+	segments := strings.Split(strings.Trim(location.EscapedPath(), "/"), "/")
+	ours := len(segments) >= 3 && strings.EqualFold(segments[0], r.Owner) && strings.EqualFold(segments[1], r.Repo) && segments[2] == "releases"
+	switch {
+	case ours && len(segments) == 3:
+		return "", noStableError{repo: r.Repo}
+	case ours && len(segments) == 5 && segments[3] == "tag":
+		return r.latestTag(segments[4])
+	}
+	return "", fmt.Errorf("the latest release of %s/%s redirects somewhere that names no version tag", r.Owner, r.Repo)
 }
 
 // Fetch downloads one asset by name.
@@ -120,13 +206,13 @@ func (r Release) Fetch(ctx context.Context, asset string) ([]byte, error) {
 		}
 	}
 	if r.Token == "" {
-		return r.get(ctx, r.publicURL(asset), "")
+		return r.get(ctx, r.publicURL(asset), "", "the download of "+asset)
 	}
 	url, err := r.assetAPIURL(ctx, asset)
 	if err != nil {
 		return nil, err
 	}
-	return r.get(ctx, url, "application/octet-stream")
+	return r.get(ctx, url, "application/octet-stream", "the download of "+asset)
 }
 
 func (r Release) publicURL(asset string) string {
@@ -136,13 +222,36 @@ func (r Release) publicURL(asset string) string {
 	return fmt.Sprintf("%s/%s/%s/releases/download/v%s/%s", r.base(), r.Owner, r.Repo, r.version(), asset)
 }
 
-// assetAPIURL resolves an asset's API URL through the release listing.
+// assetAPIURL resolves an asset's API URL through the release listing. A
+// named release whose listing answers 404 or does not name the asset yet is
+// read again, at most ListingAttempts times (#3524), before it is reported.
 func (r Release) assetAPIURL(ctx context.Context, asset string) (string, error) {
+	attempts := 1
+	if r.version() != "" {
+		attempts = ListingAttempts
+	}
+	delay := r.ListingRetryDelay
+	if delay == 0 {
+		delay = DefaultListingRetryDelay
+	}
+	for attempt := 1; ; attempt++ {
+		url, err := r.readAssetAPIURL(ctx, asset)
+		if err == nil || !errors.Is(err, errNoSuchAsset) || attempt >= attempts {
+			return url, err
+		}
+		if err := waits.Sleep(ctx, delay); err != nil {
+			return "", err
+		}
+	}
+}
+
+// readAssetAPIURL is one read of the release listing.
+func (r Release) readAssetAPIURL(ctx context.Context, asset string) (string, error) {
 	release := "latest"
 	if r.version() != "" {
 		release = "tags/v" + r.version()
 	}
-	raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/%s", r.api(), r.Owner, r.Repo, release), "application/vnd.github+json")
+	raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/%s", r.api(), r.Owner, r.Repo, release), "application/vnd.github+json", "the release listing")
 	if err != nil {
 		return "", err
 	}
@@ -166,7 +275,7 @@ func (r Release) assetAPIURL(ctx context.Context, asset string) (string, error) 
 		}
 	}
 	if r.version() != "" {
-		return "", notFound(fmt.Sprintf("%s has no asset named %s: %s", r.Describe(), asset, noAssetsYet(r.version())))
+		return "", notFound(fmt.Sprintf("%s: the release listing names no asset %s — %s", r.Describe(), asset, noAssetsYet(r.version())))
 	}
 	return "", notFound(fmt.Sprintf("%s has no asset named %s", r.Describe(), asset))
 }
@@ -202,7 +311,9 @@ func noAssetsYet(version string) string {
 	return fmt.Sprintf("release v%s has no assets yet — a release's files are published a few minutes after it is tagged; try again in a few minutes", version)
 }
 
-func (r Release) get(ctx context.Context, url, accept string) ([]byte, error) {
+// get fetches one URL; what names the request in a 404's sentence (#3524), so
+// a person reading it knows WHICH read failed: the listing, or a download.
+func (r Release) get(ctx context.Context, url, accept, what string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("building the request for %s: %w", r.Describe(), err)
@@ -225,12 +336,15 @@ func (r Release) get(ctx context.Context, url, accept string) ([]byte, error) {
 			// 🔴 A release's assets are built a few minutes AFTER its tag (#2382),
 			// and a gateway names a version the moment it deploys: a machine
 			// upgrading in that window gets here. Say which version it waited for.
-			return nil, notFound(fmt.Sprintf("%s: %s", r.Describe(), noAssetsYet(r.version())))
+			return nil, notFound(fmt.Sprintf("%s: %s answered 404 — %s", r.Describe(), what, noAssetsYet(r.version())))
 		}
-		return nil, notFound(fmt.Sprintf("%s has no such release or asset (404) — is there such a release yet? A release's files appear a few minutes after it is tagged", r.Describe()))
+		return nil, notFound(fmt.Sprintf("%s: %s answered 404 — there is no stable release yet, or its files are not published yet (they appear a few minutes after it is tagged); to install a prerelease, name it with --version <v>", r.Describe(), what))
+	}
+	if limited := rateLimitError(r.Describe(), resp, r.Token != ""); limited != nil {
+		return nil, limited
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetching from %s answered %d", r.Describe(), resp.StatusCode)
+		return nil, answeredError(r.Describe(), resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxAssetBytes+1))
 	if err != nil {
@@ -240,6 +354,76 @@ func (r Release) get(ctx context.Context, url, accept string) ([]byte, error) {
 		return nil, fmt.Errorf("an asset of %s is larger than %d bytes, which no release of ours is", r.Describe(), MaxAssetBytes)
 	}
 	return body, nil
+}
+
+// ErrRateLimited is GitHub refusing a read for its rate limit (#3639): GitHub
+// allows a network a fixed number of reads without a GitHub account each hour,
+// and every machine behind one shared address spends the same allowance.
+var ErrRateLimited = errors.New("GitHub's rate limit")
+
+// RateLimitedSays is the words every rate-limit sentence carries — the version
+// moves check matches them (#3640), so it never mistakes another 403 for one.
+const RateLimitedSays = "limit on reads without a GitHub account was reached for this network"
+
+type rateLimitedError string
+
+func (e rateLimitedError) Error() string { return string(e) }
+
+// Is makes a rate-limited read ErrRateLimited.
+func (e rateLimitedError) Is(target error) bool { return target == ErrRateLimited }
+
+// rateLimitError reads a 403 or 429 as GitHub's rate limit only when GitHub
+// says so: no reads left this hour (`X-RateLimit-Remaining: 0`), or a
+// `Retry-After` (its shorter, secondary limit), or a 429. When to try again
+// comes from those headers and is never guessed: without one, it says "later".
+func rateLimitError(describe string, resp *http.Response, withToken bool) error {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
+		return nil
+	}
+	hourly := resp.Header.Get("X-RateLimit-Remaining") == "0"
+	retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if !hourly && retryAfter == "" && resp.StatusCode != http.StatusTooManyRequests {
+		return nil
+	}
+	when := "try again later"
+	if seconds, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && seconds >= 0 {
+		when = "try again in " + inDuration(seconds)
+	} else if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > 0 && hourly {
+		when = "try again after " + time.Unix(reset, 0).UTC().Format("15:04 UTC")
+	}
+	kind := "rate"
+	if hourly {
+		kind = "hourly"
+	}
+	if withToken {
+		// A token reads on its own, larger allowance (#3646 review): the
+		// sentence names the token, never the network's anonymous reads.
+		return rateLimitedError(fmt.Sprintf("fetching from %s answered %d: GitHub's %s %s — %s", describe, resp.StatusCode, kind, RateLimitedTokenSays, when))
+	}
+	return rateLimitedError(fmt.Sprintf("fetching from %s answered %d: GitHub's %s %s — %s", describe, resp.StatusCode, kind, RateLimitedSays, when))
+}
+
+// RateLimitedTokenSays is the limit's words when UFFICI_GITHUB_TOKEN was sent.
+const RateLimitedTokenSays = "limit for UFFICI_GITHUB_TOKEN was reached"
+
+// answeredError is a status other than 200 that is not GitHub's rate limit.
+// A 403 says so in words (#3646 review), so it never reads as the bare
+// "answered 403" a release before #3639 said for the limit too.
+func answeredError(describe string, status int) error {
+	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+		return fmt.Errorf("fetching from %s answered %d, which is not GitHub's rate limit", describe, status)
+	}
+	return fmt.Errorf("fetching from %s answered %d", describe, status)
+}
+
+// inDuration says a wait in seconds the way a person reads it.
+func inDuration(seconds int64) string {
+	switch {
+	case seconds < 120:
+		return fmt.Sprintf("%d seconds", seconds)
+	default:
+		return fmt.Sprintf("%d minutes", (seconds+59)/60)
+	}
 }
 
 // secureOrigin admits https anywhere and plain http on loopback only, where a

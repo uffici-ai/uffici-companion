@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Exit codes, the companion's: 0 done, 1 something failed, 2 the request
@@ -55,11 +56,11 @@ type Options struct {
 	GatewayURL, GatewayFrom string
 	// PluginVersion pins the plugin release. Version is the release the
 	// installer chose for the whole train (`--version`), which the plugin
-	// follows when it is not pinned itself. With neither, the version the agents
-	// gateway names, else the latest (#2382).
+	// follows when it is not pinned itself. With neither, the latest stable
+	// release (#3527).
 	PluginVersion, Version string
-	// Gateway asks the agents gateway which release its machines run; nil asks
-	// through the plugin's Release (Release.GatewayVersion).
+	// Gateway asks the agents gateway which release its machines run, for the
+	// line that tells it (#3527); nil asks through the plugin's Release.
 	Gateway func(ctx context.Context, gatewayURL string) (GatewayRelease, error)
 	// PairingCode is the code in the command the portal gave (#2209). With it,
 	// pairing runs even when a key is already in place: running a fresh command
@@ -71,6 +72,12 @@ type Options struct {
 	Logs LogSettings
 
 	NoPair, NoService, AssumeYes, DryRun bool
+	// Verbose prints how long every step took when it ends (#3507); without
+	// it, a step running past ProgressInterval gets a `still running` line.
+	Verbose bool
+	// ProgressInterval is how often a long step is spoken of; zero is
+	// ProgressInterval.
+	ProgressInterval time.Duration
 
 	// RestartHarness is the person's say on restarting the harness once its
 	// plugin is installed (#2278); AssumeYes counts as a yes. Confirm asks when
@@ -100,6 +107,12 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	if opts.Env == nil {
 		opts.Env = func(string) string { return "" }
 	}
+	// Every line from here is timed by its step (#3507): a silent terminal
+	// during a long download or install reads as a hang.
+	clock := newStepClock(out, opts.Verbose, opts.ProgressInterval, time.Now)
+	defer clock.Close()
+	out = clock
+	opts = clock.hold(opts)
 	if opts.Harness == "" && opts.NoPair && opts.NoService {
 		_, _ = fmt.Fprintln(out, "uffici setup: nothing to do — no harness, no pairing, no service")
 		return ExitConfig
@@ -112,18 +125,25 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	if opts.GatewayURL != "" {
 		_, _ = fmt.Fprintf(out, "agents gateway: %s (%s)\n", opts.GatewayURL, NonEmpty(opts.GatewayFrom, "from --gateway-url"))
 	}
-	// The plugin's version: a pin, else the train's, else what the gateway names,
-	// else the latest — and one line saying which path chose it.
+	// The plugin's version: a pin, else the train's, else the latest STABLE
+	// release (#3527) — what the agents gateway runs is told, never installed.
 	if opts.Harness != "" && opts.PluginDir == "" {
 		opts.PluginVersion = NonEmpty(opts.PluginVersion, opts.Version)
-		if opts.PluginVersion == "" {
+		if opts.PluginVersion == "" && opts.GatewayURL != "" {
 			ask := opts.Gateway
 			if ask == nil {
 				ask = opts.Release(pluginRepo(opts)).GatewayVersion
 			}
-			choice := askGateway(ctx, ask, opts.GatewayURL)
-			_, _ = fmt.Fprintln(out, choice.Line())
-			opts.PluginVersion = choice.version()
+			_, _ = fmt.Fprintln(out, askGateway(ctx, ask, opts.GatewayURL).Line())
+		}
+		// 🔴 No version yet means the latest STABLE release, and a repository
+		// with none refuses by the one sentence, as upgrade does (#3537 review) —
+		// never the download's generic not-found.
+		if opts.PluginVersion == "" && !opts.DryRun && opts.Release != nil {
+			if _, err := opts.Release(pluginRepo(opts)).LatestVersion(ctx); errors.Is(err, ErrNoStableRelease) {
+				_, _ = fmt.Fprintf(out, "uffici setup: %v\n", err)
+				return ExitConfig
+			}
 		}
 	}
 	// A plugin that is its own process takes its own order (#3254).
@@ -149,6 +169,20 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 		return nil
 	}
 
+	// 🔴 A re-run on a machine that has this harness's plugin checks what the
+	// plugin step will need BEFORE it pairs or restarts the service (#3542), from
+	// the installed plugin's manifest: a harness tool missing from this shell's
+	// PATH otherwise fails after a re-pair and a restart. The plugin step still
+	// checks the release it installs.
+	if opts.Harness != "" {
+		if prior, err := ReadRecord(opts.CompanionHome); err == nil && prior.Harness == opts.Harness && !prior.IsPluginProcess() {
+			if err := pluginPreflight(prior, opts.HarnessHome, opts.Env, opts.UserHome, opts.LookPath); err != nil {
+				_, _ = fmt.Fprintf(out, "uffici setup: %v — nothing was paired or changed\n", err)
+				return ExitConfig
+			}
+		}
+	}
+
 	// Pairing FIRST, then the service: a service started before a key exists
 	// crash-loops on "no agent key" until pairing lands, and can trip systemd's
 	// start limit on the way.
@@ -157,7 +191,7 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	}
 
 	if !opts.NoService {
-		if err := installService(ctx, opts, do); err != nil {
+		if err := installService(ctx, opts, do, out); err != nil {
 			_, _ = fmt.Fprintf(out, "uffici setup: %v\n", err)
 			return ExitFailed
 		}
@@ -278,7 +312,7 @@ func NonEmpty(value, fallback string) string {
 	return value
 }
 
-func installService(ctx context.Context, opts Options, do func(string, func() error) error) error {
+func installService(ctx context.Context, opts Options, do func(string, func() error) error, out io.Writer) error {
 	plan, err := planService(opts.GOOS, opts.UserHome, opts.Binary, opts.GatewayURL, opts.CompanionHome, opts.UID, opts.Logs)
 	if err != nil {
 		return err
@@ -292,9 +326,25 @@ func installService(ctx context.Context, opts Options, do func(string, func() er
 		return fmt.Errorf("installing the service: %w", err)
 	}
 	for _, argv := range plan.commands {
-		optional := argv[0] == "launchctl" && argv[1] == "bootout"
-		if err := do("run "+strings.Join(argv, " "), func() error {
+		linger := argv[0] == LingerCommand[0] && argv[1] == LingerCommand[1]
+		optional := linger || (argv[0] == "launchctl" && argv[1] == "bootout")
+		what := "run " + strings.Join(argv, " ")
+		if linger {
+			// #3532: polkit refuses enable-linger without an agent even when the
+			// user already lingers, and the hint then reads as a fault. Ask first;
+			// a user already lingering is told so and nothing is run.
+			if !opts.DryRun && lingers(ctx, opts.Runner, opts.UID) {
+				_, _ = fmt.Fprintln(out, lingerOnAlready)
+				continue
+			}
+			what += " — keeps the companion running after you log out"
+		}
+		if err := do(what, func() error {
 			_, err := opts.Runner.Run(ctx, argv[0], argv[1:]...)
+			if err != nil && linger {
+				// Told only when it happened (#3512 review): setup goes on.
+				_, _ = fmt.Fprintln(out, lingerHint)
+			}
 			if err != nil && optional {
 				return nil
 			}
@@ -304,6 +354,17 @@ func installService(ctx context.Context, opts Options, do func(string, func() er
 		}
 	}
 	return nil
+}
+
+// lingers reports whether systemd-logind already keeps this user's manager
+// running with no session open. An unanswered question is a no: the enable
+// runs, as it always did.
+func lingers(ctx context.Context, runner Runner, uid string) bool {
+	if uid == "" {
+		return false
+	}
+	answer, err := runner.Stdout(ctx, LingerQuery[0], append(append([]string{}, LingerQuery[1:]...), uid, "--property=Linger", "--value")...)
+	return err == nil && strings.TrimSpace(answer) == "yes"
 }
 
 // installedPlugin is what installPlugin put where.
@@ -352,25 +413,14 @@ func installPlugin(ctx context.Context, opts Options, out io.Writer, do func(str
 	}
 	_, _ = fmt.Fprintf(out, "plugin %s %s, for %s\n", manifest.Name, NonEmpty(manifest.Version, "(unversioned)"), manifest.Harness)
 
-	home := opts.HarnessHome
-	if home == "" {
-		home = opts.Env(manifest.HomeEnv)
-	}
-	if home == "" {
-		home = expandHome(manifest.DefaultHome, opts.UserHome)
-	}
-	if !filepath.IsAbs(home) {
-		return installedPlugin{}, fmt.Errorf("the harness home %q is not an absolute path — set --harness-home or %s to one", home, manifest.HomeEnv)
+	home, err := harnessHome(manifest, opts.HarnessHome, opts.Env, opts.UserHome)
+	if err != nil {
+		return installedPlugin{}, err
 	}
 	// Every tool the manifest will run is checked BEFORE anything is removed
 	// or written, so a missing tool fails with the harness untouched.
-	for _, argv := range [][]string{manifest.Enable, manifest.ConfigSet, manifest.EnvPath} {
-		if len(argv) == 0 {
-			continue
-		}
-		if _, err := opts.LookPath(argv[0]); err != nil {
-			return installedPlugin{}, fmt.Errorf("%s is not on the PATH — install %s first, or run this from the environment that has it", argv[0], opts.Harness)
-		}
+	if err := harnessToolsOnPath(manifest, opts.LookPath, opts.Harness); err != nil {
+		return installedPlugin{}, err
 	}
 
 	dest := filepath.Join(home, filepath.FromSlash(manifest.PluginDir))

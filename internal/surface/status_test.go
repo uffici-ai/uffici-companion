@@ -17,6 +17,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/infra/memory"
 	memtransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/memory"
 	"github.com/uffici-ai/uffici-companion/internal/requests"
+	"github.com/uffici-ai/uffici-companion/internal/testwait"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
 
@@ -175,7 +176,7 @@ func readStatusFile(t *testing.T, dir string) map[string]any {
 
 func waitStatus(t *testing.T, s *Surface, want func(PluginStatusReport) bool, what string) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for !want(s.PluginStatus()) {
 		if time.Now().After(deadline) {
 			t.Fatalf("PluginStatus never became %s; it is %+v", what, s.PluginStatus())
@@ -369,7 +370,7 @@ func TestPluginStatusFollowsTheConnection(t *testing.T) {
 	if status := r.surface.PluginStatus(); status != (PluginStatusReport{}) {
 		t.Fatalf("after the disconnect PluginStatus is %+v", status)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for readStatusFile(t, r.stateDir) != nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the state file outlived the plugin")
@@ -407,7 +408,7 @@ func TestReadPluginStatus(t *testing.T) {
 
 func waitAttached(t *testing.T, manager *requests.Manager) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testwait.Eventually)
 	for !manager.Attached() {
 		if time.Now().After(deadline) {
 			t.Fatal("never attached")
@@ -464,12 +465,103 @@ func TestConversationFoldersAreAdvertisedOnlyBesideFiles(t *testing.T) {
 			t.Errorf("%s: the plugin's ask was not kept", tc.name)
 		}
 		_ = conn.Close("")
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(testwait.Eventually)
 		for r.surface.ConversationFoldersAsked() {
 			if time.Now().After(deadline) {
 				t.Fatalf("%s: the ask outlived the plugin", tc.name)
 			}
 			time.Sleep(time.Millisecond)
 		}
+	}
+}
+
+// #3515: the plugin's word for which part of its instance drifted is kept for
+// the doctor, logged, and read back; a new detail under the same reason is a
+// change.
+func TestAStatusReportKeepsItsDetail(t *testing.T) {
+	r := newStatusRig(t)
+	conn := r.attach(t, testToken)
+	receive(t, conn)
+	waitStatus(t, r.surface, func(s PluginStatusReport) bool { return s.Reported && s.Ready }, "ready")
+
+	report(t, conn, "d1", map[string]any{"ready": false, "reason": wire.StatusDrift, "detail": "unknown_file"})
+	if status := r.surface.PluginStatus(); status.Reason != wire.StatusDrift || status.Detail != "unknown_file" {
+		t.Fatalf("PluginStatus is %+v", status)
+	}
+	if file := readStatusFile(t, r.stateDir); file["detail"] != "unknown_file" {
+		t.Fatalf("the state file holds %v", file)
+	}
+	if read, err := ReadPluginStatus(r.stateDir); err != nil || read.Detail != "unknown_file" {
+		t.Fatalf("read back %+v %v", read, err)
+	}
+	report(t, conn, "d2", map[string]any{"ready": false, "reason": wire.StatusDrift, "detail": "config_hash"})
+	warns := r.logs.lines("plugin not ready")
+	if len(warns) != 2 || warns[1]["detail"] != "config_hash" {
+		t.Fatalf("the not-ready lines are %v", warns)
+	}
+	// A detail that is not one word is refused by the schema, and changes nothing.
+	result := report(t, conn, "d3", map[string]any{"ready": false, "reason": wire.StatusDrift, "detail": "/root/x"})
+	if result["error"] == nil || r.surface.PluginStatus().Detail != "config_hash" {
+		t.Fatalf("a path detail was accepted: %v", result)
+	}
+}
+
+// #3427: `reconcile` is announced only when BOTH housekeeping ops are served.
+func TestReconcileIsAdvertisedOnlyWithBothOps(t *testing.T) {
+	noop := func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`{}`), nil }
+	for _, tc := range []struct {
+		name  string
+		calls map[string]CallHandler
+		want  bool
+	}{
+		{"both", map[string]CallHandler{wire.OpConversationsStatus: noop, wire.OpFilesRemoveFolder: noop}, true},
+		{"statuses only", map[string]CallHandler{wire.OpConversationsStatus: noop}, false},
+		{"removal only", map[string]CallHandler{wire.OpFilesRemoveFolder: noop}, false},
+	} {
+		r := newRigWith(t, Options{Calls: tc.calls})
+		conn, err := r.listener.Dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		send(t, conn, map[string]any{
+			"v": 1, "type": "hello", "harness": "h", "harnessVersion": "1", "pluginVersion": "1",
+			"token": testToken, "contextBudgetTokens": 1000,
+		})
+		hello := receive(t, conn)
+		features, _ := hello["features"].([]any)
+		if got := containsAny(features, wire.FeatureReconcile); got != tc.want {
+			t.Errorf("%s: reconcile announced %v, want %v", tc.name, got, tc.want)
+		}
+		_ = conn.Close("")
+	}
+}
+
+// #3427: the hello names the organization the companion reads at that moment,
+// and none when it knows none.
+func TestTheHelloNamesTheOrganization(t *testing.T) {
+	organization := "5e2a9d1c-3b7f-4a8e-b6c2-9f1d4e7a2b5c"
+	for _, tc := range []struct {
+		name string
+		read func() string
+		want any
+	}{
+		{"known", func() string { return organization }, organization},
+		{"unknown", func() string { return "" }, nil},
+		{"no reader", nil, nil},
+	} {
+		r := newRigWith(t, Options{Organization: tc.read})
+		conn, err := r.listener.Dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		send(t, conn, map[string]any{
+			"v": 1, "type": "hello", "harness": "h", "harnessVersion": "1", "pluginVersion": "1",
+			"token": testToken, "contextBudgetTokens": 1000,
+		})
+		hello := receive(t, conn)
+		if hello["organizationId"] != tc.want {
+			t.Errorf("%s: organizationId %v, want %v", tc.name, hello["organizationId"], tc.want)
+		}
+		_ = conn.Close("")
 	}
 }
