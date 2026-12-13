@@ -188,8 +188,10 @@ func TestDowngradeRefusalsChangeNothing(t *testing.T) {
 		}, true, ExitConfig, "needs " + PluginProcessSince + " or newer"},
 		// 🔴 #3639: GitHub's hourly limit is said in plain words, with the
 		// time from GitHub's own reset header — never "a minute", never a guess.
+		// This rig reads with a token, so the sentence names it (#3646 review);
+		// the anonymous words are release_latest_test.go's.
 		"GitHub's hourly limit": {func(u *pluginUpgradeRig) { u.rs.listingLimited = true }, true, ExitFailed,
-			"uffici downgrade: reading the releases of uffici-ai/uffici-companion: fetching from uffici-ai/uffici-companion (latest release) answered 403: GitHub's hourly limit on reads without a GitHub account was reached for this network — try again after " +
+			"uffici downgrade: reading the releases of uffici-ai/uffici-companion: fetching from uffici-ai/uffici-companion (latest release) answered 403: GitHub's hourly limit for UFFICI_GITHUB_TOKEN was reached — try again after " +
 				time.Unix(1797188456, 0).UTC().Format("15:04") + " UTC\n"},
 		"a development build": {func(u *pluginUpgradeRig) { u.up.Current = "0.0.0-dev" }, true, ExitConfig, "development build"},
 	} {

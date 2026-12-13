@@ -167,18 +167,25 @@ func (r Release) latestFromRedirect(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("fetching from %s: the request failed (%s)", r.Describe(), classify(err))
 	}
 	_ = resp.Body.Close()
-	if limited := rateLimitError(r.Describe(), resp); limited != nil {
+	if limited := rateLimitError(r.Describe(), resp, r.Token != ""); limited != nil {
 		return "", limited
 	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return "", noStableError{repo: r.Repo}
 	case resp.StatusCode < 300 || resp.StatusCode > 399:
-		return "", fmt.Errorf("fetching from %s answered %d", r.Describe(), resp.StatusCode)
+		return "", answeredError(r.Describe(), resp.StatusCode)
 	}
 	location, err := resp.Location()
 	if err != nil {
 		return "", fmt.Errorf("the latest release of %s/%s redirects nowhere", r.Owner, r.Repo)
+	}
+	// 🔴 The redirect stays on the origin asked (#3646 review): a location on
+	// another host names no release of ours. A renamed repository answers with
+	// a redirect to its new name, which is refused here too — the repositories
+	// read are fixed names, and a rename is a release of this program.
+	if origin, err := url.Parse(r.base()); err != nil || !strings.EqualFold(location.Host, origin.Host) {
+		return "", fmt.Errorf("the latest release of %s/%s redirects to another host", r.Owner, r.Repo)
 	}
 	segments := strings.Split(strings.Trim(location.EscapedPath(), "/"), "/")
 	ours := len(segments) >= 3 && strings.EqualFold(segments[0], r.Owner) && strings.EqualFold(segments[1], r.Repo) && segments[2] == "releases"
@@ -333,11 +340,11 @@ func (r Release) get(ctx context.Context, url, accept, what string) ([]byte, err
 		}
 		return nil, notFound(fmt.Sprintf("%s: %s answered 404 — there is no stable release yet, or its files are not published yet (they appear a few minutes after it is tagged); to install a prerelease, name it with --version <v>", r.Describe(), what))
 	}
-	if limited := rateLimitError(r.Describe(), resp); limited != nil {
+	if limited := rateLimitError(r.Describe(), resp, r.Token != ""); limited != nil {
 		return nil, limited
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetching from %s answered %d", r.Describe(), resp.StatusCode)
+		return nil, answeredError(r.Describe(), resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxAssetBytes+1))
 	if err != nil {
@@ -369,7 +376,7 @@ func (e rateLimitedError) Is(target error) bool { return target == ErrRateLimite
 // says so: no reads left this hour (`X-RateLimit-Remaining: 0`), or a
 // `Retry-After` (its shorter, secondary limit), or a 429. When to try again
 // comes from those headers and is never guessed: without one, it says "later".
-func rateLimitError(describe string, resp *http.Response) error {
+func rateLimitError(describe string, resp *http.Response, withToken bool) error {
 	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
 		return nil
 	}
@@ -388,7 +395,25 @@ func rateLimitError(describe string, resp *http.Response) error {
 	if hourly {
 		kind = "hourly"
 	}
+	if withToken {
+		// A token reads on its own, larger allowance (#3646 review): the
+		// sentence names the token, never the network's anonymous reads.
+		return rateLimitedError(fmt.Sprintf("fetching from %s answered %d: GitHub's %s %s — %s", describe, resp.StatusCode, kind, RateLimitedTokenSays, when))
+	}
 	return rateLimitedError(fmt.Sprintf("fetching from %s answered %d: GitHub's %s %s — %s", describe, resp.StatusCode, kind, RateLimitedSays, when))
+}
+
+// RateLimitedTokenSays is the limit's words when UFFICI_GITHUB_TOKEN was sent.
+const RateLimitedTokenSays = "limit for UFFICI_GITHUB_TOKEN was reached"
+
+// answeredError is a status other than 200 that is not GitHub's rate limit.
+// A 403 says so in words (#3646 review), so it never reads as the bare
+// "answered 403" a release before #3639 said for the limit too.
+func answeredError(describe string, status int) error {
+	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+		return fmt.Errorf("fetching from %s answered %d, which is not GitHub's rate limit", describe, status)
+	}
+	return fmt.Errorf("fetching from %s answered %d", describe, status)
 }
 
 // inDuration says a wait in seconds the way a person reads it.
