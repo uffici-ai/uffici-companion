@@ -527,3 +527,13 @@ func errName(err error) string {
 	}
 	return fmt.Sprintf("%T", err)
 }
+
+// StopLeftover stops a plugin a companion of this home left running (#3427:
+// `uffici uninstall` leaves nothing running), the stop a starting supervisor
+// makes, with the default grace.
+func StopLeftover(dataDir string) {
+	if dataDir == "" {
+		return
+	}
+	stopOld(dataDir, StopGrace)
+}

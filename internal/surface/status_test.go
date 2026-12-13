@@ -534,3 +534,33 @@ func TestReconcileIsAdvertisedOnlyWithBothOps(t *testing.T) {
 		_ = conn.Close("")
 	}
 }
+
+// #3427: the hello names the organization the companion reads at that moment,
+// and none when it knows none.
+func TestTheHelloNamesTheOrganization(t *testing.T) {
+	organization := "5e2a9d1c-3b7f-4a8e-b6c2-9f1d4e7a2b5c"
+	for _, tc := range []struct {
+		name string
+		read func() string
+		want any
+	}{
+		{"known", func() string { return organization }, organization},
+		{"unknown", func() string { return "" }, nil},
+		{"no reader", nil, nil},
+	} {
+		r := newRigWith(t, Options{Organization: tc.read})
+		conn, err := r.listener.Dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		send(t, conn, map[string]any{
+			"v": 1, "type": "hello", "harness": "h", "harnessVersion": "1", "pluginVersion": "1",
+			"token": testToken, "contextBudgetTokens": 1000,
+		})
+		hello := receive(t, conn)
+		if hello["organizationId"] != tc.want {
+			t.Errorf("%s: organizationId %v, want %v", tc.name, hello["organizationId"], tc.want)
+		}
+		_ = conn.Close("")
+	}
+}

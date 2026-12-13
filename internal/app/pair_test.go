@@ -101,13 +101,14 @@ func TestPairingDeliversTheKeyToItsFileAndNeverPrintsIt(t *testing.T) {
 	if refusals := double.Refusals(); len(refusals) != 0 {
 		t.Fatalf("the double refused: %v", refusals)
 	}
-	// The files the run left: the instance id and the key — nothing temporary.
+	// The files the run left: the instance id, the key and the mark that the companion
+	// created the home (for `uffici uninstall`) — nothing temporary.
 	entries, _ := os.ReadDir(config.Home)
 	var names []string
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	if strings.Join(names, ",") != "agent-key,instance-id" {
+	if strings.Join(names, ",") != ".uffici-created,agent-key,instance-id" {
 		t.Fatalf("the home holds %v", names)
 	}
 }

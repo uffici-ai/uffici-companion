@@ -7,10 +7,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -25,6 +28,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/app"
 	"github.com/uffici-ai/uffici-companion/internal/build"
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/pluginrun"
 	"github.com/uffici-ai/uffici-companion/internal/protocol"
 	"github.com/uffici-ai/uffici-companion/internal/runner"
 	"github.com/uffici-ai/uffici-companion/internal/setup"
@@ -56,6 +60,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "downgrade" {
 		return downgradeCommand(args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "uninstall" {
+		return uninstallCommand(args[1:], stdout, stderr)
+	}
 	flags := flag.NewFlagSet("uffici", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	showVersion := flags.Bool("version", false, "print the version and exit")
@@ -86,7 +93,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// or unknown command would otherwise start the daemon in the foreground
 	// (#2688).
 	if flags.NArg() > 0 {
-		_, _ = fmt.Fprintf(stderr, "uffici: unknown command %q — the commands are run, setup, pair, sign-in, doctor and upgrade (or update)\n", flags.Arg(0))
+		_, _ = fmt.Fprintf(stderr, "uffici: unknown command %q — the commands are run, setup, pair, sign-in, doctor, upgrade (or update), downgrade and uninstall\n", flags.Arg(0))
 		return app.ExitConfig
 	}
 
@@ -815,4 +822,96 @@ func oneOf(value string, allowed ...string) bool {
 		}
 	}
 	return false
+}
+
+// uninstallCommand is `uffici uninstall` (#3427): one home off this machine —
+// its service, the plugin's own clean-up, what the companion created and
+// marked, and the program when no other home uses it. It says what it removes
+// and leaves first, and asks for a typed confirmation.
+func uninstallCommand(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("uffici uninstall", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	home := flags.String("home", "", "the companion's home directory (default $UFFICI_HOME or ~/.uffici)")
+	yes := flags.Bool("yes", false, "remove without asking")
+	if err := flags.Parse(args); err != nil {
+		return setup.ExitConfig
+	}
+	if flags.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "uffici uninstall: unexpected argument %q\n", flags.Arg(0))
+		return setup.ExitConfig
+	}
+	config, err := app.LoadConfig(func(key string) string {
+		if key == "UFFICI_AGENTS_HOST" {
+			return "fixture"
+		}
+		return os.Getenv(key)
+	}, app.Config{Home: *home})
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "uffici uninstall: %v\n", err)
+		return setup.ExitConfig
+	}
+	// A home an older companion made holds no markers yet: the same back-fill a start
+	// runs, so what setup recorded is removed too. A marker writes nothing a person
+	// keeps; the plan below still asks before anything goes.
+	app.BackfillMarkers(config)
+	userHome, _ := os.UserHomeDir()
+	executable, _ := os.Executable()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	err = setup.Uninstall(ctx, setup.UninstallOptions{
+		Home: config.Home, UserHome: userHome, Workspace: config.Workspace,
+		WorkspaceNamed: config.WorkspaceNamed(),
+		Executable:     executable, InstallPrefix: os.Getenv("UFFICI_INSTALL_PREFIX"),
+		GOOS: runtime.GOOS, UID: strconv.Itoa(os.Getuid()), Yes: *yes,
+		Confirm: typedConfirm(openTTY, stdout), Out: stdout, Runner: setup.ExecRunner{},
+		PluginStep: func(ctx context.Context) error {
+			return setup.PluginUninstallStep(ctx, setup.PluginDoctorOptions{Home: config.Home, Env: os.Getenv, GOOS: runtime.GOOS, Out: stdout})
+		},
+		StopPlugin: func() {
+			if record, err := setup.ReadRecord(config.Home); err == nil {
+				pluginrun.StopLeftover(record.DataDir)
+			}
+		},
+		DaemonRunning: func() bool { return socketAnswers(config.SocketPath) },
+	})
+	switch {
+	case err == nil:
+		return setup.ExitOK
+	case errors.Is(err, setup.ErrUninstallRefused):
+		return setup.ExitConfig
+	default:
+		_, _ = fmt.Fprintf(stderr, "uffici uninstall: %v\n", err)
+		return 1
+	}
+}
+
+// typedConfirm reads one line from the terminal; no terminal is no answer.
+func typedConfirm(open func() (io.ReadCloser, error), out io.Writer) func(string) (string, bool) {
+	return func(prompt string) (string, bool) {
+		tty, err := open()
+		if err != nil {
+			return "", false
+		}
+		defer func() { _ = tty.Close() }()
+		_, _ = fmt.Fprint(out, prompt)
+		line, err := bufio.NewReader(tty).ReadString('\n')
+		if err != nil && line == "" {
+			return "", false
+		}
+		return line, true
+	}
+}
+
+// socketAnswers reports whether a companion still serves the home's wire
+// socket: a connection accepted is a daemon running.
+func socketAnswers(path string) bool {
+	if path == "" {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }

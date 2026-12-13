@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/created"
 	"github.com/uffici-ai/uffici-companion/internal/surface"
 	"github.com/uffici-ai/uffici-companion/internal/wire"
 )
@@ -49,17 +50,20 @@ func (e *Engine) ensureFolder(conversationID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e.ws.act(actMkdir)
-	if err := e.ws.fs.MkdirAll(ConversationsDir, dirMode); err != nil {
+	if err := e.ws.mkdirMarked(ConversationsDir, ConversationsDir); err != nil {
 		return "", fail(ClassLocalWriteFailed, err)
 	}
-	if err := e.ws.fs.Mkdir(filepath.FromSlash(dir), folderMode); err != nil && !errors.Is(err, fs.ErrExist) {
-		return "", fail(ClassLocalWriteFailed, err)
+	mkErr := e.ws.fs.Mkdir(filepath.FromSlash(dir), folderMode)
+	if mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+		return "", fail(ClassLocalWriteFailed, mkErr)
 	}
 	info, err := e.ws.fs.Lstat(filepath.FromSlash(dir))
 	if err != nil || !info.IsDir() {
 		return "", &FenceError{Reason: FenceOutside}
 	}
+	// The conversation's folder is the companion's own (#3427): marked, so an
+	// organization change removes it even from a `conversations/` it did not create.
+	e.ws.mark(dir, mkErr == nil)
 	return dir, nil
 }
 
@@ -155,4 +159,45 @@ func (e *Engine) RemoveConversationFolder(conversationID string) error {
 	}
 	e.ws.act(actRemove)
 	return e.ws.fs.RemoveAll(name)
+}
+
+// CreatedMarker is the file the companion writes into a directory it created
+// (#3427): `uffici uninstall` removes a directory only when it holds one naming
+// its home. Never removed with the folders it guards.
+const CreatedMarker = created.Marker
+
+// ClearOrganizationFolders removes the folders of an organization the agent
+// left (#3427) — through the root — and answers how many it removed. The rule is
+// uninstall's: what the companion created. Under `conversations/` and `files/`
+// that the companion created (their marker names this home), every entry goes;
+// under one it did not create — a person's, in a workspace they named — only the
+// folders inside it the companion made and marked, a conversation's own folder
+// among them. The two directories and their markers stay. 🔴 The caller decides
+// WHETHER: only on an organization change.
+func (e *Engine) ClearOrganizationFolders() (int, error) {
+	removed := 0
+	for _, dir := range []string{ConversationsDir, FilesDir} {
+		entries, err := e.ws.readDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return removed, err
+		}
+		whole := e.ws.markedHere(dir)
+		for _, entry := range entries {
+			if entry.Name() == CreatedMarker {
+				continue
+			}
+			if !whole && (!entry.IsDir() || !e.ws.markedHere(filepath.Join(dir, entry.Name()))) {
+				continue
+			}
+			e.ws.act(actRemove)
+			if err := e.ws.fs.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+				return removed, err
+			}
+			removed++
+		}
+	}
+	return removed, nil
 }

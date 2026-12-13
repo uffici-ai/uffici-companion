@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/uffici-ai/uffici-companion/internal/created"
 )
 
 // The directories a version 2 plugin lives in, under the companion's home
@@ -128,9 +130,10 @@ func realPath(path string) (string, error) {
 	}
 }
 
-// mkdirPrivate creates dir and its parents, and holds dir itself to 0700.
-func mkdirPrivate(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// mkdirPrivate creates dir and its parents, marking what it created for the
+// companion's home (#3427), and holds dir itself to 0700.
+func mkdirPrivate(dir, home string) error {
+	if err := created.MkdirAll(dir, 0o700, home); err != nil {
 		return err
 	}
 	return os.Chmod(dir, 0o700)

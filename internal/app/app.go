@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -28,6 +29,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/approvalops"
 	"github.com/uffici-ai/uffici-companion/internal/build"
 	"github.com/uffici-ai/uffici-companion/internal/contracts"
+	"github.com/uffici-ai/uffici-companion/internal/created"
 	"github.com/uffici-ai/uffici-companion/internal/infra/fixture"
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
 	wstransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/websocket"
@@ -423,6 +425,9 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 	// Files between Uffici and the workspace (#2673): only over a host that moves
 	// them. The engine aborts a request's transfers when the request ends, so it
 	// watches the state machine beside everything else.
+	// Directories an older companion created unmarked are marked once, where
+	// that is certain (#3427 requirement 5).
+	BackfillMarkers(config)
 	files, workspace := buildTransfers(config, host, logger, func() (int64, bool) {
 		if wire := served.Load(); wire != nil {
 			return wire.PrefetchAsked()
@@ -435,7 +440,17 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 		}
 		return false
 	})
-	options := requests.Options{Observer: observer}
+	// The agent moving to another organization (#3427): asked after each connect
+	// ticket and before each brief, run off the doorbell's goroutine. Its plugin
+	// and request hooks are filled in once those exist.
+	organization := &reconcile.Organization{
+		StateDir: statedir.Path(config.Home), Current: host.Organization,
+		Logger: logger.With("component", "reconcile"),
+	}
+	if files != nil {
+		organization.Clear = files.ClearOrganizationFolders
+	}
+	options := requests.Options{Observer: observer, HoldBrief: organization.Owed}
 	if files != nil {
 		options.Observer = observe.Fanout(files.Observer(), observer)
 		options.Prefetch = files.Prefetch
@@ -447,6 +462,12 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 	}
 	manager := requests.New(host, options)
 	control.manager = manager
+	organization.DropRequests = manager.DropBriefed
+	organization.Resume = func(ctx context.Context) {
+		if err := manager.RedeliverOpen(ctx); err != nil {
+			logger.Warn("briefing what the organization change held", slog.String("event", "reconcile.organization_resume_failed"), slog.String("errorName", classifyTickError(err)))
+		}
+	}
 	// Filled in below, once the surface exists; /healthz reads it through
 	// logging.shipper, which is atomic, never through this variable.
 	var shipper *logship.Shipper
@@ -536,6 +557,8 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 			// advertises `reconcile` only where folders can be removed.
 			reconcileHandlers(host, files, manager, logger)),
 		OnHello: func() { supervisor.Load().Hello() },
+		// The organization the workspace was last used under (#3427).
+		Organization: organization.Recorded,
 		// The instance's facts follow the instance to the platform (#3432).
 		OnInstanceFacts: func() { pushInstanceFacts(host, served.Load()) },
 	})
@@ -560,21 +583,33 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 	// Its stop is deferred after the wire's shutdown, so it runs BEFORE it: the
 	// plugin is stopped while the wire is still there for it to close its
 	// requests on, and the companion's own shutdown waits for its group.
-	running, err := pluginrun.Start(ctx, pluginrun.Options{
+	pluginOptions := pluginrun.Options{
 		Home: config.Home, DevBuild: config.Version == build.DevVersion, Env: config.Env, GOOS: runtime.GOOS,
 		UID: os.Getuid(), WireSocket: wireAddress(config), WireTokenFile: wireTokenFile(config),
 		Logger: logger.With("component", "plugin-process"), Line: logging.pluginLine,
-	})
-	if err != nil {
-		logger.Warn("the plugin was not started", slog.String("event", "plugin.not_started"), slog.String("reason", "socket_dir"))
 	}
-	supervisor.Store(running)
-	defer running.Stop()
+	startPlugin := func() {
+		running, err := pluginrun.Start(ctx, pluginOptions)
+		if err != nil {
+			logger.Warn("the plugin was not started", slog.String("event", "plugin.not_started"), slog.String("reason", "socket_dir"))
+		}
+		supervisor.Store(running)
+	}
+	startPlugin()
+	// 🔴 The plugin running NOW: an organization change stops one and starts another.
+	defer func() { supervisor.Load().Stop() }()
+	organization.StopPlugin = func() { supervisor.Load().Stop() }
+	organization.StartPlugin = startPlugin
+	organization.Start(serveCtx)
 
 	claim, err := host.OpenDoorbell(serveCtx, contracts.Handlers{
 		// Every step that must pass before a connection's first ring (#3254
 		// requirement 39), run by the host after each connect ticket.
-		BeforeRings: func(ctx context.Context) error { return runBeforeRings(ctx, beforeRings, logger) },
+		BeforeRings: func(ctx context.Context) error {
+			return runBeforeRings(ctx, append(slices.Clone(beforeRings), beforeRingStep{
+				name: "organization", run: organization.Check,
+			}), logger)
+		},
 		OnRing: func(ring contracts.Ring) {
 			// 🔴 Acknowledged on RECEIPT, before the harness has seen anything:
 			// the ack means "this daemon has it", not "the agent answered".
@@ -1137,7 +1172,7 @@ func buildTransfers(config Config, host contracts.AgentsHost, logger *slog.Logge
 	if root == "" {
 		root = filepath.Join(config.Home, "workspace")
 	}
-	ws, err := transfer.OpenWorkspace(root, config.WorkspaceAllowDotfiles, config.Home)
+	ws, err := transfer.OpenWorkspace(root, config.WorkspaceAllowDotfiles, config.Home, config.WorkspaceNamed())
 	if err == nil {
 		var engine *transfer.Engine
 		engine, err = transfer.New(transfer.Options{
@@ -1152,6 +1187,46 @@ func buildTransfers(config Config, host contracts.AgentsHost, logger *slog.Logge
 	// 🔴 Never the path or the error's text: both name the person's directories.
 	logger.Warn("the workspace could not be opened; files are not served", slog.String("error", errorKind(err)))
 	return nil, ""
+}
+
+// BackfillMarkers marks the workspace and its two folders when an older
+// companion created them without a marker (#3427 requirement 5) — only at a
+// location the companion itself names, and only while they hold nothing but
+// what it puts there — and the plugin's folders `setup.json` records. Run at
+// every start and by `uffici uninstall` before it plans. 🔴 Never a workspace a person named: `uffici uninstall`
+// removes a marked directory whole.
+func BackfillMarkers(config Config) {
+	if config.Home == "" {
+		return
+	}
+	workspace := config.Workspace
+	if workspace == "" {
+		workspace = filepath.Join(config.Home, "workspace")
+	}
+	home := filepath.Clean(config.Home)
+	named := config.WorkspaceNamed()
+	if !named && (filepath.Clean(workspace) == filepath.Join(home, "workspace") || insideDir(workspace, home)) {
+		created.Backfill(workspace, home, setup.WorkspaceOwnEntry)
+	}
+	for _, name := range []string{transfer.ConversationsDir, transfer.FilesDir} {
+		created.Backfill(filepath.Join(workspace, name), home, setup.FolderOwnEntry)
+	}
+	// The plugin's folders: setup.json is the proof `uffici setup` made them.
+	if record, err := setup.ReadRecord(home); err == nil {
+		for _, dir := range setup.RecordedPluginDirs(home, record) {
+			created.Backfill(dir, home, func(string) bool { return true })
+		}
+	}
+}
+
+// WorkspaceNamed reports whether a person named the workspace with
+// UFFICI_WORKSPACE (#3427): such a workspace is theirs — never marked, never
+// removed; only the companion's own folders in it are.
+func (c Config) WorkspaceNamed() bool { return c.WorkspaceFrom == "UFFICI_WORKSPACE" }
+
+// insideDir reports whether path is strictly inside dir, lexically.
+func insideDir(path, dir string) bool {
+	return filepath.Clean(path) != filepath.Clean(dir) && created.Within(filepath.Clean(path), filepath.Clean(dir))
 }
 
 // errorKind reduces a filesystem error to a closed word for a log line.

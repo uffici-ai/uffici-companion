@@ -3,12 +3,16 @@ package transfer
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
+
+	"github.com/uffici-ai/uffici-companion/internal/created"
 )
 
 // Directory and file modes for what the companion writes into the workspace:
@@ -66,6 +70,15 @@ type Workspace struct {
 	// opened once and pinned, so a link put in its place later reaches nothing.
 	fs       *os.Root
 	partials *os.Root
+	// home is the companion's home, which the markers of the directories the
+	// workspace creates name (#3427); empty marks nothing.
+	home string
+	// markMu guards unmarked: the directories this workspace created whose mark
+	// failed, marked again on their next use (#3427).
+	markMu   sync.Mutex
+	unmarked map[string]bool
+	// markFailed hears a mark that could not be written; the act goes on.
+	markFailed func()
 	// beforeAct runs between a check and the act it guards. Tests only: it is
 	// where they swap a directory for a link.
 	beforeAct func(act string)
@@ -123,11 +136,18 @@ var ErrWorkspaceHoldsHome = errors.New("the workspace must not be, or contain, t
 // default (`$UFFICI_HOME/workspace`) and is admitted: the root fences every act
 // to the workspace, so the home's other files are never reachable from it. An
 // empty home checks nothing.
-func OpenWorkspace(root string, allowDotfiles bool, home string) (*Workspace, error) {
+func OpenWorkspace(root string, allowDotfiles bool, home string, named bool) (*Workspace, error) {
 	if !filepath.IsAbs(root) {
 		return nil, fmt.Errorf("the workspace must be an absolute path")
 	}
-	if err := os.MkdirAll(root, dirMode); err != nil {
+	// The workspace, when the companion creates it, is marked for its home
+	// (#3427) — 🔴 never one a person named: that one is theirs even when it
+	// did not exist yet, and `uffici uninstall` removes a marked directory whole.
+	rootMarks := home
+	if named {
+		rootMarks = ""
+	}
+	if err := created.MkdirAll(root, dirMode, rootMarks); err != nil {
 		return nil, fmt.Errorf("creating the workspace: %w", err)
 	}
 	resolved, err := filepath.EvalSymlinks(root)
@@ -152,7 +172,7 @@ func OpenWorkspace(root string, allowDotfiles bool, home string) (*Workspace, er
 	}
 	return &Workspace{
 		root: resolved, given: filepath.Clean(root), allowDotfiles: allowDotfiles,
-		fs: fsRoot, partials: partials,
+		fs: fsRoot, partials: partials, home: home,
 	}, nil
 }
 
@@ -383,10 +403,92 @@ func (w *Workspace) readDir(rel string) ([]fs.DirEntry, error) {
 }
 
 // mkdirParent creates the parent of a destination, rel to the workspace,
-// through the root.
+// through the root. A top-level `files/` it creates is marked (#3427).
 func (w *Workspace) mkdirParent(rel string) error {
+	return w.mkdirMarked(path.Dir(rel), FilesDir)
+}
+
+// mkdirMarked creates dir, rel to the workspace, through the root, and marks
+// the top-level directory `top` for the companion's home when this call
+// created it (#3427): `uffici uninstall` removes only a marked directory.
+//
+// A mark that cannot be written never fails the act it rides on: it is heard,
+// and tried again on the directory's next use.
+func (w *Workspace) mkdirMarked(dir, top string) error {
+	_, err := w.fs.Lstat(top)
+	existed := err == nil
 	w.act(actMkdir)
-	return w.fs.MkdirAll(filepath.FromSlash(path.Dir(rel)), dirMode)
+	if err := w.fs.MkdirAll(filepath.FromSlash(dir), dirMode); err != nil {
+		return err
+	}
+	if dir != top && !strings.HasPrefix(dir, top+"/") {
+		return nil
+	}
+	w.mark(top, !existed)
+	return nil
+}
+
+// mark marks dir, rel to the workspace, when this call created it or an
+// earlier mark of it failed. Never an error: a failure is heard and remembered.
+func (w *Workspace) mark(dir string, createdNow bool) {
+	if w.home == "" {
+		return
+	}
+	w.markMu.Lock()
+	defer w.markMu.Unlock()
+	if !createdNow && !w.unmarked[dir] {
+		return
+	}
+	if err := w.markCreated(dir); err != nil {
+		if w.unmarked == nil {
+			w.unmarked = map[string]bool{}
+		}
+		w.unmarked[dir] = true
+		if w.markFailed != nil {
+			w.markFailed()
+		}
+		return
+	}
+	delete(w.unmarked, dir)
+}
+
+// markedHere reports whether dir, rel to the workspace, holds a marker naming
+// this companion's home — read through the root, never through a link.
+func (w *Workspace) markedHere(dir string) bool {
+	if w.home == "" {
+		return false
+	}
+	marker := filepath.Join(filepath.FromSlash(dir), created.Marker)
+	if info, err := w.fs.Lstat(marker); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	file, err := w.fs.Open(marker)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(file, 4096))
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(raw)) == created.HomeID(w.home)
+}
+
+// markCreated writes dir's `.uffici-created` through the root: a temporary
+// file, never one that exists, renamed into place.
+func (w *Workspace) markCreated(dir string) error {
+	temp := filepath.Join(dir, created.Marker+".tmp")
+	_ = w.fs.Remove(temp)
+	file, err := w.fs.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := file.WriteString(created.HomeID(w.home) + "\n")
+	if err := errors.Join(werr, file.Close()); err != nil {
+		_ = w.fs.Remove(temp)
+		return err
+	}
+	return w.fs.Rename(temp, filepath.Join(dir, created.Marker))
 }
 
 // createPartial creates the file a download under the grant `jti` is written

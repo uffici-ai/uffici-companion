@@ -159,6 +159,7 @@ func RollBackPlugin(home string, env func(string) string, goos string) (Record, 
 func renderedFor(record Record, m Manifest, vars map[string]string, goos string) Record {
 	record.RunStep = &PluginStep{Command: renderAll(m.Run.Command, vars), Env: renderEnvMap(m.Run.Env, vars)}
 	record.SignInStep, record.DoctorStep = renderStep(m.SignIn, vars), renderStep(m.Doctor, vars)
+	record.UninstallStep = renderStep(m.Uninstall, vars)
 	record.SignInCommandHint = nil
 	if len(m.SignInCommandHint) > 0 {
 		record.SignInCommandHint = renderAll(m.SignInCommandHint, vars)
@@ -314,6 +315,28 @@ func PluginDoctorStep(ctx context.Context, o PluginDoctorOptions, extra ...strin
 	if !record.IsPluginProcess() || record.DoctorStep == nil {
 		return ErrNoDoctorStep
 	}
+	return runRecordedStep(ctx, o, record, StepDoctor, *record.DoctorStep, bounds.doctor, extra...)
+}
+
+// ErrNoUninstallStep is a home whose plugin declares no uninstall step.
+var ErrNoUninstallStep = errors.New("the installed plugin has no uninstall step")
+
+// PluginUninstallStep runs the installed plugin's uninstall step (#3427), its
+// output on o.Out prefixed `plugin`, bounded like the doctor step.
+func PluginUninstallStep(ctx context.Context, o PluginDoctorOptions) error {
+	record, err := ReadRecord(o.Home)
+	if err != nil {
+		return err
+	}
+	if !record.IsPluginProcess() || record.UninstallStep == nil {
+		return ErrNoUninstallStep
+	}
+	return runRecordedStep(ctx, o, record, StepUninstall, *record.UninstallStep, bounds.doctor)
+}
+
+// runRecordedStep runs one of the record's rendered steps under the rules every
+// manifest step runs under, once the plugin's recorded tools still check out.
+func runRecordedStep(ctx context.Context, o PluginDoctorOptions, record Record, kind StepKind, step PluginStep, bound time.Duration, extra ...string) error {
 	m, err := InstalledManifest(record)
 	if err != nil {
 		return fmt.Errorf("%w — run uffici setup again", err)
@@ -334,11 +357,10 @@ func PluginDoctorStep(ctx context.Context, o PluginDoctorOptions, extra ...strin
 		}
 		tools = append(tools, tool)
 	}
-	step := *record.DoctorStep
-	return runManifestStep(ctx, StepDoctor, -1, step, stepRun{
-		Argv: append(bareCommand(step.Command, tools), extra...), Dir: record.PluginPath, Bound: bounds.doctor,
+	return runManifestStep(ctx, kind, -1, step, stepRun{
+		Argv: append(bareCommand(step.Command, tools), extra...), Dir: record.PluginPath, Bound: bound,
 		Out: &linePrefixer{out: o.Out, prefix: fmt.Sprintf("  %-12s ", "plugin")},
-		Env: StepEnv(StepDoctor, StepFacts{
+		Env: StepEnv(kind, StepFacts{
 			Tools: tools, PassEnv: m.Run.PassEnv, Env: o.Env, GOOS: o.GOOS,
 			DataDir: record.DataDir, InstanceHome: record.InstanceHome, RunEnv: record.RunStep.Env,
 		}),

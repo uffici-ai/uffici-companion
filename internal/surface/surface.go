@@ -93,6 +93,7 @@ type Surface struct {
 	instance instanceState
 	// onInstanceFacts hears that InstanceFacts() may have changed (#3432).
 	onInstanceFacts func()
+	organization    func() string
 	// afterHelloSent is a test's seam (#3433): it runs after a hello was sent
 	// and before its connection becomes the block's destination — the window a
 	// block can change in. Nil outside tests.
@@ -193,6 +194,10 @@ type Options struct {
 	// OnHello is called after every hello the surface accepts (#3254
 	// requirement 19); nil calls nothing.
 	OnHello func()
+	// Organization is the organization id the hello names (#3427): the one the
+	// workspace was last used under, else the platform's newest answer; "" sends
+	// none. Read at every hello; nil sends none.
+	Organization func() string
 	// OnInstanceFacts is called whenever InstanceFacts() may have changed
 	// (#3432) — a hello, a readiness change, an `instance.report`, a detach — on
 	// the surface's goroutines; nil calls nothing.
@@ -228,7 +233,7 @@ func New(listener contracts.Listener, manager *requests.Manager, options Options
 	return &Surface{
 		listener: listener, manager: manager, token: options.Token, log: logger, version: version,
 		calls: options.Calls, workspace: options.Workspace, stateDir: options.StateDir, now: now,
-		onHello: options.OnHello, onInstanceFacts: options.OnInstanceFacts,
+		onHello: options.OnHello, onInstanceFacts: options.OnInstanceFacts, organization: options.Organization,
 	}, nil
 }
 
@@ -336,7 +341,11 @@ func (s *Surface) handle(ctx context.Context, conn contracts.Conn) {
 		block = s.settings.latest
 		s.mu.Unlock()
 	}
-	if err := sink.sendCompanionHello(ctx, s.version, features, workspace, block); err != nil {
+	organization := ""
+	if s.organization != nil {
+		organization = s.organization()
+	}
+	if err := sink.sendCompanionHello(ctx, s.version, features, workspace, organization, block); err != nil {
 		s.settingsSend.Unlock()
 		s.closeWith(conn, string(wire.ReasonShuttingDown), connID, "could not answer hello")
 		return
@@ -747,7 +756,7 @@ func (f *frameSink) sendRaw(ctx context.Context, raw []byte) error {
 	return f.conn.Send(bounded, raw)
 }
 
-func (f *frameSink) sendCompanionHello(ctx context.Context, version string, features []string, workspace string, settings *contracts.HarnessSettings) error {
+func (f *frameSink) sendCompanionHello(ctx context.Context, version string, features []string, workspace, organization string, settings *contracts.HarnessSettings) error {
 	hello := map[string]any{
 		"v": wire.Version, "type": "hello", "companionVersion": version,
 		// 🔴 What this companion carries beyond every v1 companion: a plugin sends a
@@ -760,6 +769,11 @@ func (f *frameSink) sendCompanionHello(ctx context.Context, version string, feat
 	// Beside `files` only (#2673): every localPath on the wire is relative to it.
 	if workspace != "" {
 		hello["workspace"] = workspace
+	}
+	// Where the agent stands (#3427): a plugin that recorded another organization
+	// clears its instance before it answers a brief. Absent when unknown.
+	if organization != "" {
+		hello["organizationId"] = organization
 	}
 	// Only to a plugin that declared the capability, and only once known (#3433).
 	if settings != nil {

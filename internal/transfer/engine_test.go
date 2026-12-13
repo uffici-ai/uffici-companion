@@ -130,7 +130,7 @@ func (h *fakeHost) OpenDownload(ctx context.Context, _ contracts.TransferGrant, 
 
 func newEngine(t *testing.T, host *fakeHost, options ...func(*Options)) (*Engine, *Workspace) {
 	t.Helper()
-	ws, err := OpenWorkspace(t.TempDir(), false, "")
+	ws, err := OpenWorkspace(t.TempDir(), false, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestNewRefusesAMissingHostAndClearsLeftoverPartials(t *testing.T) {
 	if _, err := New(Options{}); err == nil {
 		t.Fatal("an engine with no host was built")
 	}
-	ws, err := OpenWorkspace(t.TempDir(), false, "")
+	ws, err := OpenWorkspace(t.TempDir(), false, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

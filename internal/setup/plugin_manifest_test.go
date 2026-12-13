@@ -20,7 +20,7 @@ func TestVersionTwoManifestAcceptsTheFullShape(t *testing.T) {
 		t.Errorf("parsed %+v", m)
 	}
 	minimal := v2Manifest()
-	for _, key := range []string{"signIn", "doctor", "signInNotice", "signInCommandHint", "confinesCommands", "denyRoots", "settings"} {
+	for _, key := range []string{"signIn", "doctor", "uninstall", "signInNotice", "signInCommandHint", "confinesCommands", "denyRoots", "settings"} {
 		delete(minimal, key)
 	}
 	minimal["requires"], minimal["install"] = []any{}, []any{}

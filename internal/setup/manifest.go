@@ -71,12 +71,15 @@ type Manifest struct {
 	SignInCommandHint []string      `json:"signInCommandHint,omitempty"`
 	RefuseHomeUnder   *HomeRefusals `json:"refuseHomeUnder,omitempty"`
 	Doctor            *PluginStep   `json:"doctor,omitempty"`
-	Run               *RunSpec      `json:"run,omitempty"`
-	Notice            string        `json:"notice,omitempty"`
-	InstanceHome      string        `json:"instanceHome,omitempty"`
-	ConfinesCommands  bool          `json:"confinesCommands,omitempty"`
-	Settings          []Setting     `json:"settings,omitempty"`
-	DenyRoots         []string      `json:"denyRoots,omitempty"`
+	// Uninstall is what `uffici uninstall` runs first (#3427): the plugin's own
+	// clean-up, reported and never a refusal.
+	Uninstall        *PluginStep `json:"uninstall,omitempty"`
+	Run              *RunSpec    `json:"run,omitempty"`
+	Notice           string      `json:"notice,omitempty"`
+	InstanceHome     string      `json:"instanceHome,omitempty"`
+	ConfinesCommands bool        `json:"confinesCommands,omitempty"`
+	Settings         []Setting   `json:"settings,omitempty"`
+	DenyRoots        []string    `json:"denyRoots,omitempty"`
 }
 
 // RestartService names the harness's own service definition, per manager.

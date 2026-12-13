@@ -73,10 +73,11 @@ func writeFile(t *testing.T, path, body string) {
 func v2Manifest() map[string]any {
 	return map[string]any{
 		"manifestVersion": 2, "harness": "example", "name": "uffici-for-kit", "version": "1.0.0",
-		"requires": []any{map[string]any{"tool": "kit", "minVersion": "2.0", "versionArgv": []any{"--version"}}},
-		"install":  []any{map[string]any{"command": []any{"kit", "dumpenv", "${dataDir}/install.env"}}},
-		"signIn":   map[string]any{"command": []any{"kit", "dumpenv", "${dataDir}/signin.env"}},
-		"doctor":   map[string]any{"command": []any{"kit", "dumpenv", "${dataDir}/doctor.env"}},
+		"requires":  []any{map[string]any{"tool": "kit", "minVersion": "2.0", "versionArgv": []any{"--version"}}},
+		"install":   []any{map[string]any{"command": []any{"kit", "dumpenv", "${dataDir}/install.env"}}},
+		"signIn":    map[string]any{"command": []any{"kit", "dumpenv", "${dataDir}/signin.env"}},
+		"doctor":    map[string]any{"command": []any{"kit", "dumpenv", "${dataDir}/doctor.env"}},
+		"uninstall": map[string]any{"command": []any{"kit", "dumpenv", "${dataDir}/uninstall.env"}},
 		"run": map[string]any{
 			"command": []any{"${pluginDir}/bin/plugin", "plugin"},
 			"env":     map[string]any{"KIT_MODE": "companion ${instanceHome}"},

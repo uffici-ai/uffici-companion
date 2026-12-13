@@ -115,6 +115,10 @@ type Manager struct {
 	now      func() time.Time
 	prefetch PrefetchFunc
 	report   func(requestID string, err error)
+	// holdBrief is the organization change's question (#3427), asked after a
+	// brief's delta was read — its conversation ticket answered — and before the
+	// brief goes.
+	holdBrief func() bool
 	// background counts the deliveries running off their caller's goroutine
 	// (a brief with attachments to prefetch); tests wait on it.
 	background sync.WaitGroup
@@ -170,6 +174,12 @@ type Options struct {
 	// Report, optional, hears a delivery that failed off its caller's goroutine
 	// — what OnRing would otherwise have returned.
 	Report func(requestID string, err error)
+	// HoldBrief, optional, is asked after a brief's delta was read and before
+	// the brief is sent (#3427): the conversation ticket that read minted may
+	// name another organization. It never blocks — the change runs elsewhere —
+	// and true holds the brief: the request stays open, and an attach or the
+	// change's own RedeliverOpen briefs it once the change completed.
+	HoldBrief func() bool
 }
 
 // PrefetchMaxWindow bounds a brief's prefetch, whatever the request's deadline.
@@ -206,6 +216,7 @@ func New(host contracts.AgentsHost, options Options) *Manager {
 		observer:       observer,
 		prefetch:       options.Prefetch,
 		report:         options.Report,
+		holdBrief:      options.HoldBrief,
 		now:            now,
 		byID:           map[string]*Request{},
 		closed:         map[string]struct{}{},
@@ -408,6 +419,14 @@ func (m *Manager) deliver(ctx context.Context, request *Request) error {
 		// retried what could be retried. The error close is what puts "the agent
 		// did not answer" in front of them.
 		return m.fail(ctx, request, fmt.Errorf("reading the delta for %s: %w", request.RequestID, err))
+	}
+
+	if m.holdBrief != nil && m.holdBrief() {
+		// Held, never failed and never dropped (#3427): a ring of the organization
+		// the agent moved to, while that change is owed. The request stays open
+		// and is briefed once the change completed.
+		m.doneBriefing(request)
+		return nil
 	}
 
 	m.mu.Lock()
@@ -1221,6 +1240,51 @@ func (m *Manager) requestOn(connID, requestID string) (*Request, error) {
 		return nil, ErrWrongConnection
 	}
 	return request, nil
+}
+
+// errOrganizationMoved ends a request the plugin held when the agent moved to
+// another organization (#3427): the plugin is stopped before it can answer.
+var errOrganizationMoved = organizationMoved{}
+
+type organizationMoved struct{}
+
+func (organizationMoved) Error() string      { return "the agent moved to another organization" }
+func (organizationMoved) ErrorClass() string { return "no_runtime" }
+func (organizationMoved) ErrorInstruction() string {
+	return "The agent was moved to another organization while it was answering; tell the person to ask again."
+}
+
+// DropBriefed ends every open request already handed to the plugin (#3427),
+// once, when an organization change is first seen: the plugin is about to be
+// stopped and cannot answer them. Each is closed upstream as an error, so the
+// person learns it went unanswered, where its ticket still answers; a close
+// the platform refuses is forgotten all the same. A request not yet briefed —
+// a ring of the new organization among them — is left open and held. Answers
+// how many were ended. A frame the plugin still sends for one is ignored.
+func (m *Manager) DropBriefed(ctx context.Context) int {
+	m.mu.Lock()
+	var briefed []*Request
+	for id, request := range m.byID {
+		if _, sent := m.connOf[id]; sent && !request.State.Terminal() {
+			briefed = append(briefed, request)
+		}
+	}
+	m.mu.Unlock()
+	dropped := 0
+	for _, request := range briefed {
+		_ = m.fail(ctx, request, errOrganizationMoved)
+		m.mu.Lock()
+		if _, still := m.byID[request.RequestID]; still {
+			// The close failed: forgotten here all the same.
+			m.release(request)
+			delete(m.connOf, request.RequestID)
+			delete(m.byID, request.RequestID)
+			m.remember(request.RequestID)
+		}
+		m.mu.Unlock()
+		dropped++
+	}
+	return dropped
 }
 
 // OpenFor reports whether this companion holds an open request for the

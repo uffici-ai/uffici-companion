@@ -16,7 +16,7 @@ func TestTheWorkspaceFenceTable(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("s"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ws, err := OpenWorkspace(t.TempDir(), false, "")
+	ws, err := OpenWorkspace(t.TempDir(), false, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestTheWorkspaceFenceTable(t *testing.T) {
 }
 
 func TestDotfilesAreAdmittedOnlyWhenTheOwnerAllowsThem(t *testing.T) {
-	ws, err := OpenWorkspace(t.TempDir(), true, "")
+	ws, err := OpenWorkspace(t.TempDir(), true, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,11 +95,11 @@ func TestDotfilesAreAdmittedOnlyWhenTheOwnerAllowsThem(t *testing.T) {
 }
 
 func TestOpenWorkspaceRefusesARelativeRootAndCreatesAMissingOne(t *testing.T) {
-	if _, err := OpenWorkspace("relative/root", false, ""); err == nil {
+	if _, err := OpenWorkspace("relative/root", false, "", false); err == nil {
 		t.Fatal("a relative root was accepted")
 	}
 	root := filepath.Join(t.TempDir(), "a", "b")
-	ws, err := OpenWorkspace(root, false, "")
+	ws, err := OpenWorkspace(root, false, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestOpenWorkspaceRefusesARelativeRootAndCreatesAMissingOne(t *testing.T) {
 	}
 	blocked := filepath.Join(t.TempDir(), "file")
 	mustWrite(t, blocked)
-	if _, err := OpenWorkspace(filepath.Join(blocked, "under"), false, ""); err == nil {
+	if _, err := OpenWorkspace(filepath.Join(blocked, "under"), false, "", false); err == nil {
 		t.Fatal("a workspace under a file was accepted")
 	}
 }

@@ -134,7 +134,7 @@ func validateV2(m Manifest) error {
 			return err
 		}
 	}
-	for label, step := range map[string]*PluginStep{"signIn": m.SignIn, "doctor": m.Doctor} {
+	for label, step := range map[string]*PluginStep{"signIn": m.SignIn, "doctor": m.Doctor, "uninstall": m.Uninstall} {
 		if step != nil {
 			if err := check(label, step.Command, allPlaceholders); err != nil {
 				return err

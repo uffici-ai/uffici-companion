@@ -135,7 +135,7 @@ func TestClearingPartialsDeletesNothingThroughALink(t *testing.T) {
 	mustWrite(t, keep)
 
 	// Swapped after the workspace opened: the pinned corner reaches nothing.
-	ws, err := OpenWorkspace(t.TempDir(), false, "")
+	ws, err := OpenWorkspace(t.TempDir(), false, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestClearingPartialsDeletesNothingThroughALink(t *testing.T) {
 		mustMkdir(t, filepath.Join(root, "conversations", "c"))
 		mustWrite(t, filepath.Join(root, "conversations", "c", "a"))
 		mustLink(t, target(root), filepath.Join(root, filepath.FromSlash(partialDir)))
-		if _, err := OpenWorkspace(root, false, ""); err == nil {
+		if _, err := OpenWorkspace(root, false, "", false); err == nil {
 			t.Errorf("%s: a workspace whose partial directory is a link was opened", name)
 		}
 		if _, err := os.Stat(keep); err != nil {
@@ -218,18 +218,18 @@ func TestTheWorkspaceIsNeverTheHomeNorAboveIt(t *testing.T) {
 	homeDir, _ := home(t)
 	parent := filepath.Dir(homeDir)
 	for name, root := range map[string]string{"the home": homeDir, "above the home": parent} {
-		if _, err := OpenWorkspace(root, false, homeDir); !errors.Is(err, ErrWorkspaceHoldsHome) {
+		if _, err := OpenWorkspace(root, false, homeDir, false); !errors.Is(err, ErrWorkspaceHoldsHome) {
 			t.Errorf("%s as the workspace answered %v", name, err)
 		}
 	}
 	// Reached through a link, it is still the home.
 	alias := filepath.Join(t.TempDir(), "alias")
 	mustLink(t, homeDir, alias)
-	if _, err := OpenWorkspace(alias, false, homeDir); !errors.Is(err, ErrWorkspaceHoldsHome) {
+	if _, err := OpenWorkspace(alias, false, homeDir, false); !errors.Is(err, ErrWorkspaceHoldsHome) {
 		t.Errorf("the home through a link answered %v", err)
 	}
 	// The default, inside the home, is the workspace's ordinary place.
-	ws, err := OpenWorkspace(filepath.Join(homeDir, "workspace"), false, homeDir)
+	ws, err := OpenWorkspace(filepath.Join(homeDir, "workspace"), false, homeDir, false)
 	if err != nil {
 		t.Fatalf("the default workspace was refused: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestAnAttachmentIDWithADashIsRefused(t *testing.T) {
 
 func TestAnAbsolutePathIsFencedAsWrittenToo(t *testing.T) {
 	given := t.TempDir()
-	ws, err := OpenWorkspace(given, false, "")
+	ws, err := OpenWorkspace(given, false, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestAnAbsolutePathIsFencedAsWrittenToo(t *testing.T) {
 }
 
 func TestTheCompanionsCornerIsRefusedInAnyCase(t *testing.T) {
-	ws, err := OpenWorkspace(t.TempDir(), true, "")
+	ws, err := OpenWorkspace(t.TempDir(), true, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

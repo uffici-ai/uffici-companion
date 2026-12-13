@@ -729,6 +729,40 @@ fetched from anywhere must still be signed by Uffici's release workflow.
 
 ## Uninstall
 
+`uffici uninstall` removes one companion home from this machine: the one `--home`,
+`$UFFICI_HOME` or `~/.uffici` names, as every command resolves it. It first says what it
+will remove and what it will leave, and asks you to type `uninstall` (`--yes` skips the
+question; with no terminal and no `--yes` it removes nothing). Then it:
+
+- stops and removes the home's service, and any plugin process it left running;
+- runs the plugin's own clean-up, when its manifest declares an `uninstall` step (for a
+  harness instance, signing it out), and goes on if that fails, saying so;
+- removes every directory the companion created and marked for this home — its plugins,
+  their data, the harness instance and the workspace — and the companion's own files in the
+  home: the agent key, the wire token and socket, `setup.json`, `state/` and the signature
+  cache. A directory it did not create is left where it is and named, with the reason; so
+  is the home itself when something is left in it;
+- in a workspace you named with `UFFICI_WORKSPACE`, removes only the companion's own
+  folders in it and leaves the workspace and everything else, even when the companion
+  created the workspace's directory itself;
+- removes the program when it is the one the installer put in `~/.local/bin/uffici` (or
+  `$UFFICI_INSTALL_PREFIX/bin/uffici`) and no other home on the machine uses it.
+
+The companion marks each directory it creates with a `.uffici-created` file naming its
+home, and only a directory marked for this home is removed. A companion you started by hand
+that still serves the home stops the uninstall before anything changes, the service
+included.
+
+When the agent is moved to another organization, the companion applies the same rule the
+next time it connects: it removes the `conversations/` and `files/` folders it created, and
+in a workspace you named only the folders it made in them; anything else you put there stays.
+
+The agent's key stays valid on Uffici until you rotate it or delete the agent in the
+portal. Only what the companion created is removed: anything an approved command or an
+extra write folder changed elsewhere on this machine stays.
+
+### Uninstalling by hand, for Hermes
+
 `uffici setup` changed your harness's configuration as well as installing the companion, so an
 uninstall undoes both. For Hermes:
 
@@ -764,7 +798,7 @@ Layout, for readers:
 
 ```text
 install.sh           the one-line installer: fetch, verify, install, hand over to `uffici setup`
-cmd/uffici/          the command: `run`, `pair`, `doctor`, `setup`, `upgrade`, `downgrade`
+cmd/uffici/          the command: `run`, `pair`, `doctor`, `setup`, `upgrade`, `downgrade`, `uninstall`
 internal/            the daemon; `internal/setup/` is the installer's second half
 protocol/v1/         the Uffici-to-companion contract: JSON Schemas and examples
 wire/v1/             the local wire's contract: JSON Schemas and examples

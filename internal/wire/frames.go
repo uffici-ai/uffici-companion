@@ -297,6 +297,9 @@ type CompanionHello struct {
 	// (#2673): every `localPath` on the wire is relative to it. Sent beside the
 	// `files` feature.
 	Workspace string `json:"workspace,omitempty"`
+	// OrganizationID is the organization the agent stands in (#3427): the one the
+	// workspace was last used under. Absent when the companion knows none.
+	OrganizationID string `json:"organizationId,omitempty"`
 	// HarnessSettings is the latest block the companion knows (#3433), built at
 	// the moment this hello is sent; only to a plugin that declared the
 	// capability of that name. Relayed unread.

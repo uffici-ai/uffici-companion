@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+
+	"github.com/uffici-ai/uffici-companion/internal/created"
 )
 
 // RecordFile is what `uffici setup` remembers about the machine, inside
@@ -61,6 +63,7 @@ type Record struct {
 	RunStep           *PluginStep    `json:"runStep,omitempty"`
 	SignInStep        *PluginStep    `json:"signInStep,omitempty"`
 	DoctorStep        *PluginStep    `json:"doctorStep,omitempty"`
+	UninstallStep     *PluginStep    `json:"uninstallStep,omitempty"`
 	SignInCommandHint []string       `json:"signInCommandHint,omitempty"`
 	RefuseHomeUnder   []string       `json:"refuseHomeUnder,omitempty"`
 	NoticeConfirmed   string         `json:"noticeConfirmed,omitempty"`
@@ -93,7 +96,7 @@ func WriteRecord(companionHome string, record Record) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(companionHome, 0o700); err != nil {
+	if err := created.MkdirAll(companionHome, 0o700, companionHome); err != nil {
 		return err
 	}
 	path := filepath.Join(companionHome, RecordFile)

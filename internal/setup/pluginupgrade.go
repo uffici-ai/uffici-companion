@@ -270,6 +270,7 @@ func upgradePluginStep(ctx context.Context, opts UpgradeOptions, record Record, 
 	next.Requires = staged.tools
 	next.RunStep = &PluginStep{Command: renderAll(m.Run.Command, vars), Env: renderEnvMap(m.Run.Env, vars)}
 	next.SignInStep, next.DoctorStep = renderStep(m.SignIn, vars), renderStep(m.Doctor, vars)
+	next.UninstallStep = renderStep(m.Uninstall, vars)
 	next.SignInCommandHint = nil
 	if len(m.SignInCommandHint) > 0 {
 		next.SignInCommandHint = renderAll(m.SignInCommandHint, vars)

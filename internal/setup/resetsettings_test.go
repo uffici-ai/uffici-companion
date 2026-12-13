@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -49,6 +51,30 @@ func TestTheResetNeedsADoctorStep(t *testing.T) {
 	}
 	var out bytes.Buffer
 	if err := PluginDoctorStep(context.Background(), resetOptions(r, &out), ResetSettingsArg); !errors.Is(err, ErrNoDoctorStep) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// #3427 requirement 7: setup records the manifest's `uninstall` step, and
+// `uffici uninstall` runs it — in the step's own environment, like every step.
+func TestUninstallRunsTheRecordedUninstallStep(t *testing.T) {
+	r := installedRig(t)
+	record := r.record()
+	if record.UninstallStep == nil {
+		t.Fatal("setup did not record the manifest's uninstall step")
+	}
+	var out bytes.Buffer
+	if err := PluginUninstallStep(context.Background(), resetOptions(r, &out)); err != nil {
+		t.Fatalf("the uninstall step failed: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(record.DataDir, "uninstall.env")); err != nil {
+		t.Fatalf("the step did not run: %v", err)
+	}
+	record.UninstallStep = nil
+	if err := WriteRecord(r.home, record); err != nil {
+		t.Fatal(err)
+	}
+	if err := PluginUninstallStep(context.Background(), resetOptions(r, &out)); !errors.Is(err, ErrNoUninstallStep) {
 		t.Fatalf("got %v", err)
 	}
 }

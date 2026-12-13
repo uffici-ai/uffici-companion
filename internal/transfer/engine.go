@@ -126,6 +126,12 @@ func New(options Options) (*Engine, error) {
 	if e.log == nil {
 		e.log = slog.New(slog.DiscardHandler)
 	}
+	// A directory the companion created but could not mark (#3427): heard, and
+	// marked again on its next use; the transfer it rode on goes on.
+	log := e.log
+	e.ws.markFailed = func() {
+		log.Warn("a folder the companion created could not be marked as its own", slog.String("event", "transfer.mark_failed"))
+	}
 	if err := e.ws.clearPartials(); err != nil {
 		return nil, fmt.Errorf("transfer: clearing partial downloads: %w", err)
 	}

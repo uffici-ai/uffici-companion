@@ -142,6 +142,15 @@ asks the machine to read its model catalog again, and a report may carry
 [`conversations.status` and `files.remove_folder`](#conversationsstatus-filesremove_folder). An absent list means none, and a plugin ignores
 a name it does not know.
 
+`organizationId` names the organization the agent stands in, an opaque id: the one the
+companion's workspace was last used under, else Uffici's newest answer; absent when the
+companion knows none. When the agent moves to another organization, the companion
+removes the old organization's working folders before it accepts a ring or hands over a
+brief, and starts the plugin again, whose next hello names the new organization. A
+plugin that recorded another organization for its harness instance clears that instance
+— its harness sessions and its sign-in — before it answers a brief; an absent id is no
+change.
+
 `harnessSettings`, sent only to a plugin that declared the capability and only once
 the companion knows a block, is the latest harness settings Uffici saved for the
 agent, built at the moment this hello is sent: `agentId` and `organizationId` (opaque

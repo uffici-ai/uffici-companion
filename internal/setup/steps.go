@@ -25,6 +25,7 @@ const (
 	StepInstall   StepKind = "install"
 	StepSignIn    StepKind = "signIn"
 	StepDoctor    StepKind = "doctor"
+	StepUninstall StepKind = "uninstall"
 	StepRun       StepKind = "run"
 	StepProbe     StepKind = "probe"
 )
