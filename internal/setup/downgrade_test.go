@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // trainRig is a plugin-process machine on one train at 1.1.0, having come from
@@ -185,6 +186,11 @@ func TestDowngradeRefusalsChangeNothing(t *testing.T) {
 			delete(u.rs.byVersion[CompanionRepo], PluginProcessSince)
 			u.rs.publish(CompanionRepo, "0.24.0", nil)
 		}, true, ExitConfig, "needs " + PluginProcessSince + " or newer"},
+		// 🔴 #3639: GitHub's hourly limit is said in plain words, with the
+		// time from GitHub's own reset header — never "a minute", never a guess.
+		"GitHub's hourly limit": {func(u *pluginUpgradeRig) { u.rs.listingLimited = true }, true, ExitFailed,
+			"uffici downgrade: reading the releases of uffici-ai/uffici-companion: fetching from uffici-ai/uffici-companion (latest release) answered 403: GitHub's hourly limit on reads without a GitHub account was reached for this network — try again after " +
+				time.Unix(1797188456, 0).UTC().Format("15:04") + " UTC\n"},
 		"a development build": {func(u *pluginUpgradeRig) { u.up.Current = "0.0.0-dev" }, true, ExitConfig, "development build"},
 	} {
 		t.Run(name, func(t *testing.T) {

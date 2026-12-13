@@ -158,6 +158,10 @@ func (r Release) ReleaseVersions(ctx context.Context) ([]string, error) {
 	var out []string
 	for page := 1; page <= releasesMaxPages; page++ {
 		raw, err := r.get(ctx, fmt.Sprintf("%s/repos/%s/%s/releases?per_page=%d&page=%d", r.api(), r.Owner, r.Repo, releasesPerPage, page), "application/vnd.github+json", "the release listing")
+		if errors.Is(err, ErrRateLimited) {
+			// The limit's own sentence says when; "a minute" would be a guess.
+			return nil, fmt.Errorf("reading the releases of %s/%s: %w", r.Owner, r.Repo, err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("reading the releases of %s/%s: %w — try again in a minute", r.Owner, r.Repo, err)
 		}

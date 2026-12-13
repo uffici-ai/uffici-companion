@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -100,10 +101,18 @@ func (r Release) Describe() string {
 	return fmt.Sprintf("%s/%s v%s", r.Owner, r.Repo, r.version())
 }
 
-// LatestVersion is the version of the repository's latest release, without its
-// `v`, read from the API's release listing (which answers a public repository
-// without a token, and a private one with it).
+// LatestVersion is the version of the repository's latest STABLE release,
+// without its `v`.
+//
+// 🔴 Without a token it is read from the web's `releases/latest` redirect
+// (`…/releases/tag/vX.Y.Z`), the way install.sh reads it (#3639): GitHub's
+// anonymous API allows 60 requests an hour per address, and every machine
+// behind one shared address spends the same 60. The API — which a private
+// repository needs, with its token — only when a token is configured.
 func (r Release) LatestVersion(ctx context.Context) (string, error) {
+	if r.Token == "" {
+		return r.latestFromRedirect(ctx)
+	}
 	if !secureOrigin(r.api()) {
 		return "", fmt.Errorf("%s is not https — a token or a download over plain http is refused (loopback excepted, for tests)", r.api())
 	}
@@ -113,7 +122,7 @@ func (r Release) LatestVersion(ctx context.Context) (string, error) {
 	if errors.Is(err, errNoSuchAsset) {
 		// A private repository answers a missing or wrong token with the same
 		// 404 (#3537 review): with a token configured, say it may be that.
-		return "", noStableError{repo: r.Repo, withToken: r.Token != ""}
+		return "", noStableError{repo: r.Repo, withToken: true}
 	}
 	if err != nil {
 		return "", err
@@ -124,13 +133,62 @@ func (r Release) LatestVersion(ctx context.Context) (string, error) {
 	if err := json.Unmarshal(raw, &listing); err != nil || !strings.HasPrefix(listing.TagName, "v") {
 		return "", fmt.Errorf("the latest release of %s/%s names no version tag", r.Owner, r.Repo)
 	}
-	version := strings.TrimPrefix(listing.TagName, "v")
-	// A tag that is not a release version would compare as 0.0.0 and read as
-	// "a downgrade" or "current" — never trusted.
-	if _, ok := parseVersion(version); !ok {
-		return "", fmt.Errorf("the latest release of %s/%s is tagged %q, which is not a release version", r.Owner, r.Repo, listing.TagName)
+	return r.latestTag(listing.TagName)
+}
+
+// latestTag checks a latest release's tag: a tag that is not a release version
+// would compare as 0.0.0 and read as "a downgrade" or "current" — never trusted.
+func (r Release) latestTag(tag string) (string, error) {
+	version := strings.TrimPrefix(tag, "v")
+	if _, ok := parseVersion(version); !ok || !strings.HasPrefix(tag, "v") {
+		return "", fmt.Errorf("the latest release of %s/%s is tagged %q, which is not a release version", r.Owner, r.Repo, tag)
 	}
 	return version, nil
+}
+
+// latestFromRedirect asks the web origin for `releases/latest` and reads the
+// tag from where it redirects, without following it. With no stable release
+// GitHub redirects to the list of releases instead: never a guess, and never a
+// prerelease.
+func (r Release) latestFromRedirect(ctx context.Context) (string, error) {
+	if !secureOrigin(r.base()) {
+		return "", fmt.Errorf("%s is not https — a download over plain http is refused (loopback excepted, for tests)", r.base())
+	}
+	page := fmt.Sprintf("%s/%s/%s/releases/latest", r.base(), r.Owner, r.Repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, page, nil)
+	if err != nil {
+		return "", fmt.Errorf("building the request for %s: %w", r.Describe(), err)
+	}
+	client := *r.client()
+	// The redirect itself is the answer.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("fetching from %s: the request failed (%s)", r.Describe(), classify(err))
+	}
+	_ = resp.Body.Close()
+	if limited := rateLimitError(r.Describe(), resp); limited != nil {
+		return "", limited
+	}
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return "", noStableError{repo: r.Repo}
+	case resp.StatusCode < 300 || resp.StatusCode > 399:
+		return "", fmt.Errorf("fetching from %s answered %d", r.Describe(), resp.StatusCode)
+	}
+	location, err := resp.Location()
+	if err != nil {
+		return "", fmt.Errorf("the latest release of %s/%s redirects nowhere", r.Owner, r.Repo)
+	}
+	segments := strings.Split(strings.Trim(location.EscapedPath(), "/"), "/")
+	ours := len(segments) >= 3 && strings.EqualFold(segments[0], r.Owner) && strings.EqualFold(segments[1], r.Repo) && segments[2] == "releases"
+	switch {
+	case ours && len(segments) == 3:
+		return "", noStableError{repo: r.Repo}
+	case ours && len(segments) == 5 && segments[3] == "tag":
+		return r.latestTag(segments[4])
+	}
+	return "", fmt.Errorf("the latest release of %s/%s redirects somewhere that names no version tag", r.Owner, r.Repo)
 }
 
 // Fetch downloads one asset by name.
@@ -275,6 +333,9 @@ func (r Release) get(ctx context.Context, url, accept, what string) ([]byte, err
 		}
 		return nil, notFound(fmt.Sprintf("%s: %s answered 404 — there is no stable release yet, or its files are not published yet (they appear a few minutes after it is tagged); to install a prerelease, name it with --version <v>", r.Describe(), what))
 	}
+	if limited := rateLimitError(r.Describe(), resp); limited != nil {
+		return nil, limited
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("fetching from %s answered %d", r.Describe(), resp.StatusCode)
 	}
@@ -286,6 +347,58 @@ func (r Release) get(ctx context.Context, url, accept, what string) ([]byte, err
 		return nil, fmt.Errorf("an asset of %s is larger than %d bytes, which no release of ours is", r.Describe(), MaxAssetBytes)
 	}
 	return body, nil
+}
+
+// ErrRateLimited is GitHub refusing a read for its rate limit (#3639): GitHub
+// allows a network a fixed number of reads without a GitHub account each hour,
+// and every machine behind one shared address spends the same allowance.
+var ErrRateLimited = errors.New("GitHub's rate limit")
+
+// RateLimitedSays is the words every rate-limit sentence carries — the version
+// moves check matches them (#3640), so it never mistakes another 403 for one.
+const RateLimitedSays = "limit on reads without a GitHub account was reached for this network"
+
+type rateLimitedError string
+
+func (e rateLimitedError) Error() string { return string(e) }
+
+// Is makes a rate-limited read ErrRateLimited.
+func (e rateLimitedError) Is(target error) bool { return target == ErrRateLimited }
+
+// rateLimitError reads a 403 or 429 as GitHub's rate limit only when GitHub
+// says so: no reads left this hour (`X-RateLimit-Remaining: 0`), or a
+// `Retry-After` (its shorter, secondary limit), or a 429. When to try again
+// comes from those headers and is never guessed: without one, it says "later".
+func rateLimitError(describe string, resp *http.Response) error {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
+		return nil
+	}
+	hourly := resp.Header.Get("X-RateLimit-Remaining") == "0"
+	retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if !hourly && retryAfter == "" && resp.StatusCode != http.StatusTooManyRequests {
+		return nil
+	}
+	when := "try again later"
+	if seconds, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && seconds >= 0 {
+		when = "try again in " + inDuration(seconds)
+	} else if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > 0 && hourly {
+		when = "try again after " + time.Unix(reset, 0).UTC().Format("15:04 UTC")
+	}
+	kind := "rate"
+	if hourly {
+		kind = "hourly"
+	}
+	return rateLimitedError(fmt.Sprintf("fetching from %s answered %d: GitHub's %s %s — %s", describe, resp.StatusCode, kind, RateLimitedSays, when))
+}
+
+// inDuration says a wait in seconds the way a person reads it.
+func inDuration(seconds int64) string {
+	switch {
+	case seconds < 120:
+		return fmt.Sprintf("%d seconds", seconds)
+	default:
+		return fmt.Sprintf("%d minutes", (seconds+59)/60)
+	}
 }
 
 // secureOrigin admits https anywhere and plain http on loopback only, where a

@@ -509,8 +509,9 @@ func TestUpgradeCheckReadsTheRecordAndTheLatestRelease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/repos/uffici-ai/uffici-for-hermes/releases/latest", "/repos/uffici-ai/uffici-companion/releases/latest":
-					_, _ = w.Write([]byte(`{"tag_name":"v0.5.0","assets":[]}`))
+				// "latest" is the web's redirect (#3639), never the API.
+				case "/uffici-ai/uffici-for-hermes/releases/latest", "/uffici-ai/uffici-companion/releases/latest":
+					http.Redirect(w, r, strings.TrimSuffix(r.URL.Path, "latest")+"tag/v0.5.0", http.StatusFound)
 				case "/v1/release":
 					_, _ = w.Write([]byte(tc.answer))
 				default:

@@ -46,6 +46,17 @@ func listing(t *testing.T, releases []listedRelease, status int) (*httptest.Serv
 			http.Error(w, "nope", status)
 			return
 		}
+		// The web's redirect (#3639): to the latest stable tag, else the list.
+		if r.URL.Path == "/uffici-ai/x/releases/latest" {
+			for _, rel := range releases {
+				if !rel.Prerelease && !rel.Draft {
+					http.Redirect(w, r, "/uffici-ai/x/releases/tag/"+rel.TagName, http.StatusFound)
+					return
+				}
+			}
+			http.Redirect(w, r, "/uffici-ai/x/releases", http.StatusFound)
+			return
+		}
 		if r.URL.Path == "/repos/uffici-ai/x/releases/latest" {
 			for _, rel := range releases {
 				if !rel.Prerelease && !rel.Draft {

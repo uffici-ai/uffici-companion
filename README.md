@@ -215,6 +215,13 @@ upgrade, after that folder's install steps run again; the version it leaves is k
 so `uffici upgrade` can come forward again the same way. With no terminal it changes nothing
 unless you pass `--yes`.
 
+To find the release before yours it reads the repository's list of releases through GitHub's
+API. GitHub limits how often a network may read it without a GitHub account each hour, and
+every machine behind one shared address counts against the same limit. When it is reached,
+`uffici downgrade` says so and when to try again, as GitHub's answer gives it, and nothing
+changes. It cannot take the version from the machine instead: the folder kept from the last
+upgrade can be more than one release back.
+
 ### Which version you get
 
 The install line, `uffici setup` and `uffici upgrade` install:
@@ -223,8 +230,10 @@ The install line, `uffici setup` and `uffici upgrade` install:
    install line, which puts the binary in `$UFFICI_INSTALL_PREFIX/bin`, `~/.local/bin` by
    default). A development build or a release candidate is installed only this way. For
    `uffici upgrade` the version must be newer than the installed one.
-2. Otherwise the latest stable release. When there is none yet, nothing is installed and the
-   run says to name the build.
+2. Otherwise the latest stable release, read from where GitHub's `releases/latest` page
+   redirects, so GitHub's API and its hourly limit are not used (only with
+   `UFFICI_GITHUB_TOKEN`, for a private repository). When there is none yet, nothing is
+   installed and the run says to name the build.
 
 Your agents gateway is asked what it runs, and every run prints it in one line, but it never
 chooses the version: one program behaves the same against every gateway. `uffici upgrade
@@ -720,8 +729,8 @@ repository became public.
 | Setting | Meaning |
 | --- | --- |
 | `UFFICI_COMPANION_REPO` | The repository the install line fetches the companion from, as `owner/name`. Default `uffici-ai/uffici-companion`. Install line only. |
-| `UFFICI_RELEASES_BASE_URL` | The web origin releases are downloaded from. Default `https://github.com`. https only. |
-| `UFFICI_RELEASES_API_URL` | The API origin release listings are read from. Default `https://api.github.com`. https only. |
+| `UFFICI_RELEASES_BASE_URL` | The web origin releases are downloaded from, and the latest release is read from. Default `https://github.com`. https only. |
+| `UFFICI_RELEASES_API_URL` | The API origin the list of releases (`uffici downgrade`) is read from, and every release with `UFFICI_GITHUB_TOKEN`. Default `https://api.github.com`. https only. |
 | `UFFICI_GITHUB_TOKEN` | A GitHub token, only for a release in a private repository. Sent to the API origin alone, never printed. |
 | `UFFICI_DEV_RELEASE_IDENTITY` | **Development only.** A regular expression, matched against the WHOLE certificate identity, that replaces the signer a release must carry — a fork's release workflow, say. The issuer stays GitHub Actions and the signature is still checked; every run that reads it prints a warning first. Never set it on a real machine. |
 

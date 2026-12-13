@@ -259,6 +259,12 @@ func newReleaseServer(t *testing.T, repo, token string, assets map[string][]byte
 			http.Error(w, "private", http.StatusNotFound)
 			return
 		}
+		// The web's `releases/latest` redirects to the latest stable tag
+		// (#3639), as the API's listing below names it.
+		if r.URL.Path == "/uffici-ai/"+repo+"/releases/latest" {
+			http.Redirect(w, r, "/uffici-ai/"+repo+"/releases/tag/v"+latestTag, http.StatusFound)
+			return
+		}
 		version := latestTag
 		if _, rest, ok := strings.Cut(r.URL.Path, "/releases/download/v"); ok {
 			version, _, _ = strings.Cut(rest, "/")

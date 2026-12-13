@@ -27,7 +27,10 @@ type releases struct {
 	byVersion map[string]map[string]map[string][]byte // repo → version → asset → body
 	// assetReads counts every asset served, so a test can say nothing was downloaded.
 	assetReads int
-	t          *testing.T
+	// listingLimited answers the release listing as GitHub does when a
+	// network's hourly allowance is spent (#3639).
+	listingLimited bool
+	t              *testing.T
 }
 
 func newReleases(t *testing.T, token string) *releases {
@@ -42,6 +45,12 @@ func newReleases(t *testing.T, token string) *releases {
 		// repos/uffici-ai/<repo>/releases: the listing, every version published
 		// (one page; the listing's paging is versions_test.go's).
 		if len(parts) == 4 && parts[0] == "repos" && parts[3] == "releases" {
+			if rs.listingLimited {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.Header().Set("X-RateLimit-Reset", "1797188456")
+				http.Error(w, `{"message":"API rate limit exceeded"}`, http.StatusForbidden)
+				return
+			}
 			list := []listedRelease{}
 			if r.URL.Query().Get("page") == "1" {
 				for version := range rs.byVersion[parts[2]] {
