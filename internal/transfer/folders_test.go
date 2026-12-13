@@ -275,3 +275,70 @@ func TestAPrefetchedAttachmentIsAtTheTopOfItsFolder(t *testing.T) {
 		t.Fatalf("the cached answer is %q (%v)", again.LocalPath, err)
 	}
 }
+
+// RemoveConversationFolder removes exactly `conversations/<id>/`, through the root
+// (#3427): never a sibling, never through a link, never on an id that is not a
+// canonical lower-case UUID.
+func TestRemoveConversationFolderRemovesThatFolderOnly(t *testing.T) {
+	engine, ws, _ := newFolderEngine(t, true, twoConversations())
+	for _, id := range []string{conversationA, conversationB} {
+		if _, err := engine.ensureFolder(id); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ws.Root(), ConversationsDir, id, "note.txt"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(ws.Root(), ConversationsDir, conversationA, "deep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.RemoveConversationFolder(conversationA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(ws.Root(), ConversationsDir, conversationA)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the folder is still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws.Root(), ConversationsDir, conversationB, "note.txt")); err != nil {
+		t.Fatalf("the sibling's file is gone: %v", err)
+	}
+	// Already gone: removed.
+	if err := engine.RemoveConversationFolder(conversationA); err != nil {
+		t.Fatalf("an absent folder answered %v", err)
+	}
+	for _, id := range []string{"", ".", "..", strings.ToUpper(conversationB), "../x"} {
+		var fence *FenceError
+		if err := engine.RemoveConversationFolder(id); !errors.As(err, &fence) {
+			t.Fatalf("%q answered %v, want a fence error", id, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ws.Root(), ConversationsDir, conversationB)); err != nil {
+		t.Fatal("an invalid id removed something")
+	}
+}
+
+func TestRemoveConversationFolderNeverFollowsALink(t *testing.T) {
+	engine, ws, _ := newFolderEngine(t, true, twoConversations())
+	outside := t.TempDir()
+	keep := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(keep, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws.Root(), ConversationsDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(ws.Root(), ConversationsDir, conversationA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.RemoveConversationFolder(conversationA); !errors.Is(err, ErrNotOwnFolder) {
+		t.Fatalf("a linked folder answered %v, want ErrNotOwnFolder", err)
+	}
+	if err := os.WriteFile(filepath.Join(ws.Root(), ConversationsDir, conversationB), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.RemoveConversationFolder(conversationB); !errors.Is(err, ErrNotOwnFolder) {
+		t.Fatalf("a file in the folder's place answered %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatal("a file outside the workspace was removed")
+	}
+}

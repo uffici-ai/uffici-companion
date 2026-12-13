@@ -504,3 +504,33 @@ func TestAStatusReportKeepsItsDetail(t *testing.T) {
 		t.Fatalf("a path detail was accepted: %v", result)
 	}
 }
+
+// #3427: `reconcile` is announced only when BOTH housekeeping ops are served.
+func TestReconcileIsAdvertisedOnlyWithBothOps(t *testing.T) {
+	noop := func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`{}`), nil }
+	for _, tc := range []struct {
+		name  string
+		calls map[string]CallHandler
+		want  bool
+	}{
+		{"both", map[string]CallHandler{wire.OpConversationsStatus: noop, wire.OpFilesRemoveFolder: noop}, true},
+		{"statuses only", map[string]CallHandler{wire.OpConversationsStatus: noop}, false},
+		{"removal only", map[string]CallHandler{wire.OpFilesRemoveFolder: noop}, false},
+	} {
+		r := newRigWith(t, Options{Calls: tc.calls})
+		conn, err := r.listener.Dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		send(t, conn, map[string]any{
+			"v": 1, "type": "hello", "harness": "h", "harnessVersion": "1", "pluginVersion": "1",
+			"token": testToken, "contextBudgetTokens": 1000,
+		})
+		hello := receive(t, conn)
+		features, _ := hello["features"].([]any)
+		if got := containsAny(features, wire.FeatureReconcile); got != tc.want {
+			t.Errorf("%s: reconcile announced %v, want %v", tc.name, got, tc.want)
+		}
+		_ = conn.Close("")
+	}
+}

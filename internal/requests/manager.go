@@ -1223,6 +1223,15 @@ func (m *Manager) requestOn(connID, requestID string) (*Request, error) {
 	return request, nil
 }
 
+// OpenFor reports whether this companion holds an open request for the
+// conversation (#3427): its folder is never removed while one is.
+func (m *Manager) OpenFor(conversationID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	request, held := m.byConversation[conversationID]
+	return held && !request.State.Terminal()
+}
+
 // Open reports how many requests are open, for `/healthz` and tests.
 func (m *Manager) Open() int {
 	m.mu.Lock()

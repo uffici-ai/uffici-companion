@@ -47,6 +47,15 @@ const (
 	OpFilesFolder = "files.folder"
 )
 
+// The machine's housekeeping (#3427): two call ops, served only together. Neither
+// is bound to a request: `conversations.status` relays Uffici's answer unread, and
+// `files.remove_folder` removes one conversation's folder only on Uffici's own
+// `purged` or `left`, asked by the companion itself.
+const (
+	OpConversationsStatus = "conversations.status"
+	OpFilesRemoveFolder   = "files.remove_folder"
+)
+
 // A person's approval for the harness's own command (#3416): three call ops,
 // served only together, each bound to a request this companion delivered.
 const (

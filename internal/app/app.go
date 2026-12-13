@@ -35,6 +35,7 @@ import (
 	"github.com/uffici-ai/uffici-companion/internal/memoryops"
 	"github.com/uffici-ai/uffici-companion/internal/observe"
 	"github.com/uffici-ai/uffici-companion/internal/pluginrun"
+	"github.com/uffici-ai/uffici-companion/internal/reconcile"
 	"github.com/uffici-ai/uffici-companion/internal/redact"
 	"github.com/uffici-ai/uffici-companion/internal/registry"
 	"github.com/uffici-ai/uffici-companion/internal/requests"
@@ -530,7 +531,10 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 		}, (&memoryops.Handler{Host: host, Logger: logger.With("component", "memory")}).Handlers(), files.Handlers(),
 			// A person's approval for the harness's own command (#3416): all three
 			// ops, so the hello advertises `approvals`.
-			(&approvalops.Handler{Host: host, Logger: logger.With("component", "approvals")}).Handlers()),
+			(&approvalops.Handler{Host: host, Logger: logger.With("component", "approvals")}).Handlers(),
+			// The machine's housekeeping (#3427): both ops over the workspace, so the hello
+			// advertises `reconcile` only where folders can be removed.
+			reconcileHandlers(host, files, manager, logger)),
 		OnHello: func() { supervisor.Load().Hello() },
 		// The instance's facts follow the instance to the platform (#3432).
 		OnInstanceFacts: func() { pushInstanceFacts(host, served.Load()) },
@@ -1160,6 +1164,18 @@ func errorKind(err error) string {
 	default:
 		return "unavailable"
 	}
+}
+
+// reconcileHandlers serves `conversations.status` and `files.remove_folder` over the
+// workspace (#3427), or neither when no workspace is served.
+func reconcileHandlers(host contracts.AgentsHost, files *transfer.Engine, manager *requests.Manager, logger *slog.Logger) map[string]surface.CallHandler {
+	if files == nil {
+		return nil
+	}
+	return (&reconcile.Handler{
+		Host: host, Folders: files, NotOwn: reconcile.IsNotOwn(transfer.ErrNotOwnFolder),
+		Open: manager.OpenFor, Logger: logger.With("component", "reconcile"),
+	}).Handlers()
 }
 
 // callHandlers merges the call-op tables: the agent's memory (#2385) is four ops

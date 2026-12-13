@@ -138,7 +138,8 @@ refuses the field. `catalogRefresh`, only ever beside `instanceModels`, means th
 companion relays a [`refresh`](#refresh--companion--plugin) frame each time Uffici
 asks the machine to read its model catalog again, and a report may carry
 `catalogRefresh`; a companion without it refuses the field. `approvals` means the plugin may call the three
-[`approvals.*`](#approvalsopen-approvalsread-approvalsclaim) ops. An absent list means none, and a plugin ignores
+[`approvals.*`](#approvalsopen-approvalsread-approvalsclaim) ops. `reconcile` means the plugin may call
+[`conversations.status` and `files.remove_folder`](#conversationsstatus-filesremove_folder). An absent list means none, and a plugin ignores
 a name it does not know.
 
 `harnessSettings`, sent only to a plugin that declared the capability and only once
@@ -448,6 +449,31 @@ With the capability, every transfer of a request resolves inside that folder:
   link leading out — is `path_refused` and nothing is read or written.
 - Partial downloads stay in the companion's own `.uffici/partial`; nothing of one
   conversation is ever created inside another's folder.
+
+#### `conversations.status`, `files.remove_folder`
+
+The machine's housekeeping, served together and announced as the `reconcile`
+feature only when both are: a plugin learns which of the conversations it holds
+sessions for were deleted for good, or are no longer the agent's, and has their
+working folders removed. Neither is bound to a request.
+
+- `conversations.status` — `{conversationIds}` (1 to 200 canonical lower-case
+  UUIDs) → `{statuses}`, one of `live`, `trashed`, `purged`, `left` or `unknown`
+  per id. The companion asks Uffici and returns its answer unread; when Uffici
+  cannot be asked the op answers `upstream_failed`, which a plugin reads as
+  `unknown` for every id. `unknown` never removes anything.
+- `files.remove_folder` — `{conversationId}` → `{removed, reason?}`. 🔴 The
+  companion never acts on the plugin's word: an id that is not a canonical
+  lower-case UUID is `invalid_id`; while the companion holds an open request for
+  that conversation it is `request_open`; it asks Uffici ITSELF for that one id
+  and removes only on `purged` or `left`, else `not_removable` (a link or a file
+  where the folder should be is `not_removable` too); Uffici unreachable or a
+  removal that failed is `unavailable`. It removes
+  `<workspace>/conversations/<conversationId>/` and nothing else, through the
+  workspace's root; a folder already gone answers `removed: true`.
+
+A plugin removes a conversation's own session before it asks for the folder, and
+tries again on its next pass whatever step was refused.
 
 #### `status.report`
 

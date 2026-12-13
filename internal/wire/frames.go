@@ -381,6 +381,12 @@ const FeatureFiles = "files"
 // Announced only beside FeatureFiles, and only when `files.folder` is served.
 const FeatureConversationFolders = "conversationFolders"
 
+// FeatureReconcile says the plugin may call `conversations.status` and
+// `files.remove_folder` (#3427): learn which of its conversations were deleted for
+// good or are no longer the agent's, and remove their working folders. Announced
+// only when both are served.
+const FeatureReconcile = "reconcile"
+
 // FeatureStatusReport says the plugin may call `status.report` (#3255): tell the
 // companion its harness instance cannot answer, and why.
 const FeatureStatusReport = "statusReport"

@@ -127,3 +127,32 @@ func (e *Engine) serveFolder(_ context.Context, payload json.RawMessage) (json.R
 	}
 	return answer(wire.OpFilesFolder, folderResult{Path: filepath.Join(e.ws.Root(), filepath.FromSlash(dir))})
 }
+
+// ErrNotOwnFolder is a conversation's folder that is not a directory of its own —
+// a link or a file put where the folder goes (#3427): never removed.
+var ErrNotOwnFolder = errors.New("the conversation's folder is not a directory of its own")
+
+// RemoveConversationFolder removes `conversations/<conversationId>/` and nothing
+// else, through the root (#3427). An id that is not a canonical lower-case UUID is
+// a FenceError; a folder already gone is nil; a link or a file in its place is
+// ErrNotOwnFolder. 🔴 The caller decides WHETHER: this only removes, and is called
+// only on Uffici's own `purged` or `left`.
+func (e *Engine) RemoveConversationFolder(conversationID string) error {
+	dir, err := conversationDir(conversationID)
+	if err != nil {
+		return err
+	}
+	name := filepath.FromSlash(dir)
+	info, err := e.ws.fs.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return ErrNotOwnFolder
+	}
+	e.ws.act(actRemove)
+	return e.ws.fs.RemoveAll(name)
+}

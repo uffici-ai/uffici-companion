@@ -77,6 +77,7 @@ const (
 	actMkdir   = "mkdir"
 	actRename  = "rename"
 	actRenamed = "renamed"
+	actRemove  = "remove"
 )
 
 func (w *Workspace) act(name string) {

@@ -225,3 +225,28 @@ func TestAStopAndASupersedeStillCloseAsCancelled(t *testing.T) {
 		}
 	})
 }
+
+// OpenFor is the companion's own record of an open request per conversation
+// (#3427): a folder is never removed while one is open.
+func TestOpenForNamesTheConversationOfAnOpenRequest(t *testing.T) {
+	clock := time.Date(2026, 10, 19, 17, 50, 35, 0, time.UTC)
+	manager, host := expiringRig(t, &clock)
+	if manager.OpenFor("conv_1") {
+		t.Fatal("open before any ring")
+	}
+	held := ring("req_1", "c0001", "c0003")
+	held.Deadline = clock.Add(5 * time.Minute)
+	if err := host.DeliverRing(held); err != nil {
+		t.Fatal(err)
+	}
+	if !manager.OpenFor("conv_1") || manager.OpenFor("conv_2") {
+		t.Fatal("OpenFor does not name the ringing conversation alone")
+	}
+	clock = clock.Add(5*time.Minute + time.Second)
+	if err := manager.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if manager.OpenFor("conv_1") {
+		t.Fatal("an expired request still reads open")
+	}
+}

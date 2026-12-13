@@ -807,6 +807,12 @@ func (s *Surface) features(settingsAsked bool) []string {
 		s.calls[wire.OpApprovalsClaim] != nil {
 		features = append(features, wire.FeatureApprovals)
 	}
+	// 🔴 `reconcile` only when BOTH housekeeping ops are served (#3427): a plugin told
+	// so removes a conversation's session on `purged` or `left`, and must then be able
+	// to have its folder removed too.
+	if s.calls[wire.OpConversationsStatus] != nil && s.calls[wire.OpFilesRemoveFolder] != nil {
+		features = append(features, wire.FeatureReconcile)
+	}
 	// `status.report` is the surface's own op, always served (#3255).
 	features = append(features, wire.FeatureStatusReport, wire.FeatureStatusDetail)
 	// 🔴 `harnessSettings` only to a plugin that declared the capability
