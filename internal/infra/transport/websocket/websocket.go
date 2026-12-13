@@ -85,6 +85,10 @@ type Health struct {
 	// the latest block and the size of the last refused one — 🔴 never a key,
 	// never a value. Absent while neither happened.
 	HarnessSettings *HealthHarnessSettings `json:"harnessSettings,omitempty"`
+	// PluginVersion is the attached plugin's version as its hello named it
+	// (#3593): what tells the doctor whether a missing report means an old
+	// plugin or one that does not send it. Absent while no plugin is attached.
+	PluginVersion string `json:"pluginVersion,omitempty"`
 }
 
 // HealthHarnessSettings is what `uffici doctor` reports of the settings relay

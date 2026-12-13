@@ -497,6 +497,7 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 			}
 			if wire := served.Load(); wire != nil {
 				health.Drift = healthDrift(wire.Drift())
+				health.PluginVersion = wire.PluginVersion()
 				// 🔴 One moment (#2414): the surface clears its flag before it tells the
 				// manager, so a separate manager read could say "attached" while the
 				// surface already reports no harness.

@@ -48,11 +48,15 @@ type platformFacts struct {
 	// its handlers hear of it whichever answer carried it. Buffered: a change
 	// while no doorbell runs waits for the next one.
 	featuresChanged chan struct{}
+	// instanceSet signals the doorbell that the instance's facts were set
+	// (#3592), so a gateway that takes the facts frame hears of a change at
+	// once rather than at the next heartbeat. Buffered like featuresChanged.
+	instanceSet chan struct{}
 }
 
 // newPlatformFacts loads the stored list from dir; an empty dir keeps nothing.
 func newPlatformFacts(dir string, log *slog.Logger) *platformFacts {
-	facts := &platformFacts{dir: dir, log: log, featuresChanged: make(chan struct{}, 1)}
+	facts := &platformFacts{dir: dir, log: log, featuresChanged: make(chan struct{}, 1), instanceSet: make(chan struct{}, 1)}
 	if dir == "" {
 		return facts
 	}
@@ -145,6 +149,17 @@ func (f *platformFacts) setConnectFacts(facts contracts.ConnectFacts) {
 	f.mu.Lock()
 	f.connectFacts = facts
 	f.mu.Unlock()
+	select {
+	case f.instanceSet <- struct{}{}:
+	default:
+	}
+}
+
+// takesFactsFrame reports whether the platform's feature list, as last heard,
+// says the doorbell takes the facts frame (#3592).
+func (f *platformFacts) takesFactsFrame() bool {
+	features, _ := f.platformFeatures()
+	return slices.Contains(features, protocol.PlatformFeatureInstanceFactsFrame)
 }
 
 // Organization is the organization id from the newest connect-ticket or
@@ -157,7 +172,9 @@ func (h *Host) PlatformFeatures() ([]string, bool) { return h.facts.platformFeat
 
 // SetConnectFacts sets what the next connect-ticket request carries beyond the
 // host's construction-time fields (#3420): the instance's facts (#3432). A
-// change reaches the platform at the doorbell's next heartbeat, once.
+// change reaches the platform at once on the open doorbell when the gateway
+// takes the facts frame (#3592), else at the doorbell's next heartbeat, once,
+// by a reconnect.
 func (h *Host) SetConnectFacts(facts contracts.ConnectFacts) { h.facts.setConnectFacts(facts) }
 
 // instance is the connect ticket's `instance`, as the companion last set it;

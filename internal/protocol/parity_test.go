@@ -176,6 +176,7 @@ func compare(t *testing.T, path string, typ reflect.Type, node *schemaNode) erro
 func TestEveryStructMatchesItsSchema(t *testing.T) {
 	cases := map[string]any{
 		"ack":                          Ack{},
+		"facts":                        Facts{},
 		"cancel":                       Cancel{},
 		"approval-claim-response":      ApprovalClaimResponse{},
 		"approval-open-request":        ApprovalOpenRequest{},

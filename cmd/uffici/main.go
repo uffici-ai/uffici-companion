@@ -366,6 +366,7 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 	noService := flags.Bool("no-service", false, "skip installing the companion as a service")
 	yes := flags.Bool("yes", false, "install the key without asking which agent and org it is for")
 	dryRun := flags.Bool("dry-run", false, "print every action and perform none")
+	verbose := flags.Bool("verbose", false, "say how long every step took when it ends; without it, a step running longer than ten seconds says it is still running")
 	codeFlag := flags.String("pairing-code", "", "the pairing code in the command the portal gave (XXXX-XXXX); pairs with no question, and again over a key already in place (default $"+PairingCodeEnv+", which keeps it out of the process list)")
 	logShipping := flags.String("log-shipping", "", "send this machine's companion, plugin and harness log lines to Uffici: on or off (default: as the last setup left it, else on)")
 	harnessLogLevel := flags.String("harness-log-level", "", "the lowest level of the harness's own lines that may leave this machine: debug, info, warn or error (default: as the last setup left it, else warn)")
@@ -499,6 +500,7 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 		NoService:      *noService,
 		AssumeYes:      *yes,
 		DryRun:         *dryRun,
+		Verbose:        *verbose,
 		RestartHarness: restartChoice,
 		Confirm:        terminalConfirm(stdout),
 		Pause:          terminalPause(stdout),

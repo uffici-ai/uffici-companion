@@ -18,6 +18,8 @@ func newFor(t *testing.T, schema string) any {
 	switch schema {
 	case "ack":
 		return &Ack{}
+	case "facts":
+		return &Facts{}
 	case "cancel":
 		return &Cancel{}
 	case "release":
@@ -129,7 +131,7 @@ func newFor(t *testing.T, schema string) any {
 // platform, so its golden must survive a decode→encode round trip unchanged:
 // the encoder emits exactly what the contract admits, no more and no less.
 var clientBodies = map[string]bool{
-	"ack": true, "close-request": true, "connect-ticket-request": true,
+	"ack": true, "facts": true, "close-request": true, "connect-ticket-request": true,
 	"conversation-ticket-request": true, "pairing-request": true, "post-request": true, "tool-call-request": true,
 	"log-batch": true, "logs-ticket-request": true,
 	// The agent's memory (#2385): the companion encodes all four requests.

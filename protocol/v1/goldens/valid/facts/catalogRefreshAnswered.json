@@ -1,0 +1,20 @@
+{
+	"type": "facts",
+	"v": 1,
+	"instance": {
+		"adapterVersion": "0.4.1",
+		"models": [
+			{
+				"id": "gpt-6.2-sol",
+				"efforts": [
+					"low",
+					"medium"
+				]
+			}
+		],
+		"catalogRefresh": {
+			"answered": 8,
+			"changed": false
+		}
+	}
+}

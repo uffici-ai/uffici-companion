@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Exit codes, the companion's: 0 done, 1 something failed, 2 the request
@@ -71,6 +72,12 @@ type Options struct {
 	Logs LogSettings
 
 	NoPair, NoService, AssumeYes, DryRun bool
+	// Verbose prints how long every step took when it ends (#3507); without
+	// it, a step running past ProgressInterval gets a `still running` line.
+	Verbose bool
+	// ProgressInterval is how often a long step is spoken of; zero is
+	// ProgressInterval.
+	ProgressInterval time.Duration
 
 	// RestartHarness is the person's say on restarting the harness once its
 	// plugin is installed (#2278); AssumeYes counts as a yes. Confirm asks when
@@ -100,6 +107,12 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	if opts.Env == nil {
 		opts.Env = func(string) string { return "" }
 	}
+	// Every line from here is timed by its step (#3507): a silent terminal
+	// during a long download or install reads as a hang.
+	clock := newStepClock(out, opts.Verbose, opts.ProgressInterval, time.Now)
+	defer clock.Close()
+	out = clock
+	opts = clock.hold(opts)
 	if opts.Harness == "" && opts.NoPair && opts.NoService {
 		_, _ = fmt.Fprintln(out, "uffici setup: nothing to do — no harness, no pairing, no service")
 		return ExitConfig

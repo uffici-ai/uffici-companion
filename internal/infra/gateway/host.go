@@ -383,6 +383,34 @@ func (h *Host) ackOn(ctx context.Context, conn *websocket.Conn, ringID string) {
 	h.markAcked(ringID)
 }
 
+// reportFacts sends the instance's current facts on the open doorbell as a
+// facts frame (#3592), only when the platform lists the frame, and answers what
+// it sent. False — the gateway does not take it, there are no facts, or the
+// write failed — leaves the caller to reconnect as before. 🔴 Never a value in
+// a log line: the facts are relayed, never read.
+func (h *Host) reportFacts(ctx context.Context, conn *websocket.Conn) (*protocol.InstanceFacts, bool) {
+	if !h.facts.takesFactsFrame() {
+		return nil, false
+	}
+	current := h.facts.instance()
+	if current == nil {
+		return nil, false
+	}
+	raw, err := json.Marshal(protocol.NewFacts(*current))
+	if err != nil {
+		return nil, false
+	}
+	h.writeMu.Lock()
+	err = conn.Write(ctx, websocket.MessageText, raw)
+	h.writeMu.Unlock()
+	if err != nil {
+		h.log.Warn("the instance facts could not be sent on the doorbell", slog.String("class", ClassUnreachable))
+		return nil, false
+	}
+	h.log.Info("the instance facts changed; sent them on the open doorbell")
+	return current, true
+}
+
 func (h *Host) markAcked(ringID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

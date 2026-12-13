@@ -344,8 +344,23 @@ func (d *doorbell) connectOnce(ctx context.Context, policy *backoff) (endKind, t
 			// changes nothing, nor does one differing only in the volatile
 			// `settingsInForce.openAnswers` count (instanceChanged).
 			if instanceChanged(mintedInstance, h.facts.instance()) {
+				// #3592: on the open connection when the gateway takes the frame.
+				if reported, ok := h.reportFacts(connCtx, conn); ok {
+					mintedInstance = reported
+					continue
+				}
 				h.log.Info("the instance facts changed; reconnecting to report them")
 				return endFactsChanged, 0, "facts_changed"
+			}
+		case <-h.facts.instanceSet:
+			// 🔴 #3592: a gateway that takes the facts frame hears of a change at
+			// once, on this connection; an older one waits for the heartbeat's
+			// reconnect above. A frame that could not go out is retried there.
+			if helloAt.IsZero() || !instanceChanged(mintedInstance, h.facts.instance()) {
+				continue
+			}
+			if reported, ok := h.reportFacts(connCtx, conn); ok {
+				mintedInstance = reported
 			}
 		case <-h.facts.featuresChanged:
 			if !d.enqueue(ctx, featuresChanged{}) {

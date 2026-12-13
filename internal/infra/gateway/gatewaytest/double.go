@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -141,14 +142,16 @@ type Double struct {
 	// entries with OfferPairing.
 	PairingOffers map[string]PairingOffer
 
-	mu             sync.Mutex
-	silent         bool
-	conflict       bool
-	connectTicket  map[string]bool
-	convTickets    map[string]string
-	ticketSeq      int
-	mints          map[string]int
-	connectFacts   []protocol.ConnectTicketRequest
+	mu            sync.Mutex
+	silent        bool
+	conflict      bool
+	connectTicket map[string]bool
+	convTickets   map[string]string
+	ticketSeq     int
+	mints         map[string]int
+	connectFacts  []protocol.ConnectTicketRequest
+	// factsFrames are the facts frames the client sent on an open doorbell (#3592).
+	factsFrames    []protocol.InstanceFacts
 	inject         map[string][]Injected
 	conversations  map[string]*Conversation
 	requests       map[string]ringed
@@ -503,8 +506,10 @@ func (d *Double) heartbeat(ctx context.Context, s *session) {
 	}
 }
 
-// readAcks reads the client's frames: acks, and 🔴 NOTHING ELSE — any other
-// frame is a protocol error and a disconnect, as on the gateway.
+// readAcks reads the client's frames: acks, the facts frame while the double's
+// feature list names it (#3592 — a gateway that lists it takes it, an older one
+// refuses it), and 🔴 NOTHING ELSE — any other frame is a protocol error and a
+// disconnect, as on the gateway.
 func (d *Double) readAcks(ctx context.Context, s *session) {
 	defer func() {
 		// A replica's registry learns a socket ended a moment after the client
@@ -516,6 +521,14 @@ func (d *Double) readAcks(ctx context.Context, s *session) {
 		_, raw, err := s.conn.Read(ctx)
 		if err != nil {
 			return
+		}
+		if d.takesFacts() && protocol.Validate("facts", raw) == nil {
+			var facts protocol.Facts
+			_ = json.Unmarshal(raw, &facts)
+			d.mu.Lock()
+			d.factsFrames = append(d.factsFrames, facts.Instance)
+			d.mu.Unlock()
+			continue
 		}
 		if err := protocol.Validate("ack", raw); err != nil {
 			d.refuse("ack: " + err.Error())
@@ -532,6 +545,20 @@ func (d *Double) readAcks(ctx context.Context, s *session) {
 		d.acks = append(d.acks, ack.RingID)
 		d.mu.Unlock()
 	}
+}
+
+// takesFacts reports whether the double's feature list names the facts frame.
+func (d *Double) takesFacts() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Contains(d.platformFeatures, protocol.PlatformFeatureInstanceFactsFrame)
+}
+
+// FactsFrames returns every facts frame the client sent on an open doorbell.
+func (d *Double) FactsFrames() []protocol.InstanceFacts {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]protocol.InstanceFacts(nil), d.factsFrames...)
 }
 
 func (d *Double) live() (*session, error) {

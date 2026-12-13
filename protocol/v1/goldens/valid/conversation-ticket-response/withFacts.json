@@ -6,6 +6,7 @@
 	"platformFeatures": [
 		"recallTrigger",
 		"instanceFacts",
-		"approvals"
+		"approvals",
+		"instanceFactsFrame"
 	]
 }

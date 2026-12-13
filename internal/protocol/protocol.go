@@ -130,16 +130,37 @@ type Disconnect struct {
 	Instruction string `json:"instruction"`
 }
 
-// Ack is the ONLY client frame: this companion has the ring.
+// Ack is a client frame: this companion has the ring.
 type Ack struct {
 	Envelope
 	RingID string `json:"ringId"`
 }
 
-// NewAck builds the one frame a companion ever sends on the doorbell.
+// NewAck builds the frame that acks a ring on the doorbell.
 func NewAck(ringID string) Ack {
 	return Ack{Envelope: Envelope{Type: "ack", V: 1}, RingID: ringID}
 }
+
+// Facts is the other client frame (#3592): the instance's changed facts on the
+// OPEN connection, sent only while the platform lists
+// PlatformFeatureInstanceFactsFrame — to an older gateway every frame but `ack`
+// is a protocol error.
+type Facts struct {
+	Envelope
+	Instance InstanceFacts `json:"instance"`
+}
+
+// NewFacts builds a facts frame.
+func NewFacts(instance InstanceFacts) Facts {
+	return Facts{Envelope: Envelope{Type: FrameFacts, V: 1}, Instance: instance}
+}
+
+// FrameFacts is the facts frame's type.
+const FrameFacts = "facts"
+
+// PlatformFeatureInstanceFactsFrame is the platform feature that says the
+// doorbell takes a facts frame (#3592).
+const PlatformFeatureInstanceFactsFrame = "instanceFactsFrame"
 
 // Frame types the server sends.
 const (

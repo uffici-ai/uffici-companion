@@ -280,3 +280,34 @@ func TestAnOpenAnswersCountAloneNeverReconnects(t *testing.T) {
 		t.Fatalf("the second ticket carried %+v, want the settled settings", got)
 	}
 }
+
+// 🔴 #3592: a gateway that lists the facts frame takes a changed report on the
+// OPEN connection — no second connect ticket, the connection unchanged, and the
+// frame carries the latest facts at once (well inside one heartbeat). An equal
+// report sends nothing more.
+func TestAChangedReportRidesTheOpenDoorbellWhenTheGatewayTakesTheFrame(t *testing.T) {
+	r := newRig(t, func(d *gatewaytest.Double) {
+		d.HeartbeatSeconds = 30
+		d.SetPlatformFeatures([]string{protocol.PlatformFeatureInstanceFactsFrame})
+	})
+	r.host.SetConnectFacts(contracts.ConnectFacts{Instance: instanceFacts(false, "gpt-6.2-sol")})
+	r.open(t)
+	r.connected(t)
+	r.host.SetConnectFacts(contracts.ConnectFacts{Instance: instanceFacts(true, "gpt-6.3")})
+	waitFor(t, "a facts frame", func() bool { return len(r.double.FactsFrames()) >= 1 })
+	frames := r.double.FactsFrames()
+	if got := frames[len(frames)-1]; got.Model != "gpt-6.3" || got.Ready == nil || !*got.Ready {
+		t.Fatalf("the frame carried %+v, want the latest facts", got)
+	}
+	r.host.SetConnectFacts(contracts.ConnectFacts{Instance: instanceFacts(true, "gpt-6.3")})
+	time.Sleep(300 * time.Millisecond)
+	if n := len(r.double.FactsFrames()); n != len(frames) {
+		t.Fatalf("%d frames after an equal report, want %d", n, len(frames))
+	}
+	if facts := r.double.ConnectFacts(); len(facts) != 1 {
+		t.Fatalf("%d connections, want 1 — the change reconnected the doorbell", len(facts))
+	}
+	if refusals := r.double.Refusals(); len(refusals) != 0 {
+		t.Fatalf("the double refused a frame: %v", refusals)
+	}
+}

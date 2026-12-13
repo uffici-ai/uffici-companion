@@ -350,6 +350,23 @@ func TestSetupTakesAPortalCodeIntoThePairingStep(t *testing.T) {
 	}
 }
 
+// 🔴 #3507: setup takes --verbose, which adds nothing a step's own line does
+// not say — the code never appears, in either case of it. (The timing itself
+// is internal/setup's stepclock_test.go.)
+func TestSetupTakesVerboseAndNeverPrintsTheCode(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := run([]string{"setup", "--home", t.TempDir(), "--no-service", "--dry-run", "--verbose", "--gateway-url", "https://agents.example", "--pairing-code", "k7qp-2xmd"}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "would pair with the code from the portal") {
+		t.Fatalf("the code did not reach the pairing step:\n%s", out.String())
+	}
+	if strings.Contains(strings.ToUpper(out.String()+errOut.String()), "K7QP") {
+		t.Fatalf("the code was printed:\n%s%s", out.String(), errOut.String())
+	}
+}
+
 // 🔴 The code can arrive in the environment (#3119), out of argv: setup pairs
 // with it, never prints it, and removes it before running anything else.
 func TestSetupTakesThePairingCodeFromTheEnvironment(t *testing.T) {

@@ -27,7 +27,8 @@
 # pairing, your harness's plugin, the doctor — is `uffici setup`, which this
 # script hands every argument to. `uffici setup` says what it is about to do
 # before each step; `--dry-run` makes it only say, and then this script installs
-# nothing either.
+# nothing either. `--verbose` makes both say more while they work: this script
+# each download's address and size, `uffici setup` how long every step took.
 #
 # Environment:
 #   UFFICI_PAIRING_CODE     the pairing code from the portal (XXXX-XXXX), handed to `uffici setup`;
@@ -56,6 +57,9 @@ say() { printf '%s\n' "uffici-install: $*"; }
 # The message is the first argument, the exit status the optional second — never printed.
 die() { printf '%s\n' "uffici-install: $1" >&2; exit "${2:-1}"; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is needed and not on the PATH" 2; }
+# Said only with --verbose. A download's address carries no token: the token
+# reaches curl on stdin.
+verbose_say() { if [ "${verbose:-no}" = yes ]; then say "$*"; fi; }
 
 main() {
   repo="${UFFICI_COMPANION_REPO:-uffici-ai/uffici-companion}"
@@ -102,7 +106,7 @@ main() {
   # it chose the agent — so, like --yes, it needs no terminal. The code is a
   # secret: `shown` is the argument list with it masked, and it is the only
   # form of the arguments this script ever prints.
-  dry_run=no; needs_answer=yes; shown=""; mask_next=no
+  dry_run=no; verbose=no; needs_answer=yes; shown=""; mask_next=no
   # The code in the environment is handed over as it is — `exec` keeps the
   # environment — and, like --pairing-code, asks nothing.
   [ -n "${UFFICI_PAIRING_CODE:-}" ] && needs_answer=no
@@ -116,6 +120,7 @@ main() {
     take=""
     case "$arg" in
       --dry-run) dry_run=yes ;;
+      --verbose) verbose=yes ;;
       --yes|--no-pair) needs_answer=no ;;
       --pairing-code|--pairing-code=*) needs_answer=no; code_flag=yes ;;
       --gateway-url) take=gateway ;;
@@ -244,6 +249,17 @@ main() {
     fi
   fi
 
+  # --verbose reaches a setup that knows it; an older one would refuse the
+  # unknown flag, so it is taken out of what that setup is handed.
+  if [ "$verbose" = yes ] && ! "$work/unpacked/uffici" setup -h 2>&1 | grep -q '^  -verbose'; then
+    for arg in "$@"; do
+      shift
+      [ "$arg" = --verbose ] || set -- "$@" "$arg"
+    done
+    shown=$(printf '%s' "$shown" | sed 's/ *--verbose//g')
+    say "this uffici's setup does not take --verbose; it runs without it"
+  fi
+
   # A code in the environment reaches a setup that reads it; an older one (a
   # gateway rolled back past #3119) is handed it as the flag it knows — in the
   # process list, the price of that older release.
@@ -348,17 +364,20 @@ fetch() {
       "$api"/repos/*) ;;
       *) die "the release listing names an asset outside $api — refusing it" ;;
     esac
+    verbose_say "downloading $1 from $url"
     printf 'header = "Authorization: Bearer %s"\nheader = "Accept: application/octet-stream"\n' "$token" \
       | curl -fsSL -K - -o "$2" "$url" \
       || die "downloading $1 failed"
   else
     if [ -n "${version:-$release_tag}" ]; then dl_path="releases/download/v${version:-$release_tag}/$1"; else dl_path="releases/latest/download/$1"; fi
+    verbose_say "downloading $1 from $base/$repo/$dl_path"
     curl -fsSL -o "$2" "$base/$repo/$dl_path" || {
       [ -n "$version" ] && no_assets_yet "$1"
       [ -z "$release_tag" ] && no_stable_release
       die "downloading $1 from $repo failed (see $base/$repo/releases)"
     }
   fi
+  verbose_say "downloaded $1 ($(wc -c <"$2" | tr -d ' ') bytes)"
 }
 
 # verify_signature checks checksums.txt against its Sigstore bundle with cosign,

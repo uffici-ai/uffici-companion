@@ -145,7 +145,10 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 			say("The plugin is not signed in yet, and this run has no terminal to do it on. Sign it in later with:")
 			say("  %s", signInCommand(opts.CompanionHome, opts.DefaultHome))
 		default:
-			if err := runSignIn(ctx, record, m, staged.dir, opts.Env, opts.GOOS, *opts.SignInTerminal); err != nil {
+			var err error
+			// The sign-in owns the terminal while it runs (#3507): no progress line over it.
+			holdWhile(out, func() { err = runSignIn(ctx, record, m, staged.dir, opts.Env, opts.GOOS, *opts.SignInTerminal) })
+			if err != nil {
 				say("uffici setup: %v — sign in later with %s", err, signInCommand(opts.CompanionHome, opts.DefaultHome))
 				signInFailed = true
 			}

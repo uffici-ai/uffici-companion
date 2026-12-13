@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -61,7 +62,7 @@ func fakeBinaryArchiveWith(t *testing.T, knowsVersion bool) []byte {
 	t.Helper()
 	script := "#!/bin/sh\n"
 	if knowsVersion {
-		script += "if [ \"$2\" = -h ]; then printf '  -version string\\n    (default $UFFICI_PAIRING_CODE)\\n' >&2; exit 2; fi\n"
+		script += "if [ \"$2\" = -h ]; then printf '  -verbose\\n  -version string\\n    (default $UFFICI_PAIRING_CODE)\\n' >&2; exit 2; fi\n"
 	}
 	script += "printf 'fake-uffici %s\\n' \"$*\"\n"
 	script += "if [ -n \"$UFFICI_PAIRING_CODE\" ]; then echo 'fake-uffici: a pairing code in the environment'; fi\n"
@@ -971,6 +972,63 @@ func TestInstallScriptTakesThePairingCodeFromTheEnvironment(t *testing.T) {
 	out, err = runInstallerEnv(t, &syscall.SysProcAttr{Setsid: true}, server, t.TempDir(), []string{"UFFICI_PAIRING_CODE=K7QP-2XMD"}, "--harness", "hermes", "--gateway-url", "https://agents.example")
 	if err != nil || !strings.Contains(out, "fake-uffici setup --harness hermes --gateway-url https://agents.example --pairing-code K7QP-2XMD") {
 		t.Fatalf("an older setup was not handed the code as its flag: %v\n%s", err, out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "uffici-install:") && strings.Contains(line, "K7QP") {
+			t.Fatalf("the script printed the code: %q", line)
+		}
+	}
+}
+
+// #3507: --verbose says each download's address and size, and reaches the
+// setup that knows it; a setup from before the flag is run without it rather
+// than refusing the whole line. Neither ever prints the pairing code.
+func TestInstallScriptVerboseSaysEachDownloadAndHandsTheFlagOver(t *testing.T) {
+	archive := fakeBinaryArchive(t)
+	assets := releaseAssets(archive, sha(archive)+"  "+thisAsset()+"\n")
+	server := httptest.NewServer(withLatest(func(w http.ResponseWriter, r *http.Request) {
+		if body, ok := assets[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]]; ok {
+			_, _ = w.Write(body)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	args := []string{"--harness", "hermes", "--gateway-url", "https://agents.example", "--verbose"}
+	env := []string{"UFFICI_PAIRING_CODE=K7QP-2XMD"}
+	out, err := runInstallerEnv(t, &syscall.SysProcAttr{Setsid: true}, server, t.TempDir(), env, args...)
+	if err != nil {
+		t.Fatalf("the installer failed: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"uffici-install: downloading checksums.txt from " + server.URL + "/",
+		fmt.Sprintf("uffici-install: downloaded %s (%d bytes)", thisAsset(), len(archive)),
+		"fake-uffici setup --harness hermes --gateway-url https://agents.example --verbose\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("want %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "K7QP") {
+		t.Fatalf("verbose output printed the code:\n%s", out)
+	}
+
+	// Without the flag the downloads are not narrated.
+	out, err = runInstallerEnv(t, &syscall.SysProcAttr{Setsid: true}, server, t.TempDir(), env, args[:4]...)
+	if err != nil || strings.Contains(out, "downloading checksums.txt") {
+		t.Fatalf("a run without --verbose narrated its downloads: %v\n%s", err, out)
+	}
+
+	old := fakeBinaryArchiveWith(t, false)
+	for name, body := range releaseAssets(old, sha(old)+"  "+thisAsset()+"\n") {
+		assets[name] = body
+	}
+	out, err = runInstallerEnv(t, &syscall.SysProcAttr{Setsid: true}, server, t.TempDir(), env, args...)
+	if err != nil {
+		t.Fatalf("an older setup's run failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "this uffici's setup does not take --verbose") || strings.Contains(out, "fake-uffici setup --harness hermes --gateway-url https://agents.example --verbose") {
+		t.Fatalf("an older setup was handed --verbose:\n%s", out)
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "uffici-install:") && strings.Contains(line, "K7QP") {

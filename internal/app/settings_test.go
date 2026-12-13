@@ -223,6 +223,11 @@ func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 	}
 	received := make(chan []byte, 1)
 	refreshed := make(chan []byte, 1)
+	// 🔴 The relay is fire-and-forget (SendRefresh sends from its own goroutine), so the
+	// script's ring can overtake it and the run can end — Once — before the frame is written:
+	// on a loaded runner the plugin never saw it (#3626). The stand-in answers the brief only
+	// once the refresh is here, so the run cannot end first: an event, not a longer clock.
+	refreshSeen := make(chan struct{})
 	go func() {
 		for {
 			_, raw, readErr := plugin.conn.Read(ctx)
@@ -246,12 +251,20 @@ func TestAFixtureRunRelaysSettingsAndReadsTheInstanceReport(t *testing.T) {
 			case "refresh":
 				select {
 				case refreshed <- raw:
+					close(refreshSeen)
 				default:
 				}
 			case "brief":
 				requestID, _ := frame["requestId"].(string)
-				plugin.send(t, map[string]any{"v": 1, "type": "ack", "requestId": requestID, "outcome": "accepted", "session": "fresh"})
-				plugin.send(t, map[string]any{"v": 1, "type": "done", "requestId": requestID, "outcome": "answered"})
+				go func() {
+					select {
+					case <-refreshSeen:
+					case <-ctx.Done():
+						return
+					}
+					plugin.send(t, map[string]any{"v": 1, "type": "ack", "requestId": requestID, "outcome": "accepted", "session": "fresh"})
+					plugin.send(t, map[string]any{"v": 1, "type": "done", "requestId": requestID, "outcome": "answered"})
+				}()
 			}
 		}
 	}()

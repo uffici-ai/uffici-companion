@@ -13,6 +13,7 @@ import (
 
 	"github.com/uffici-ai/uffici-companion/internal/infra/gateway"
 	wstransport "github.com/uffici-ai/uffici-companion/internal/infra/transport/websocket"
+	"github.com/uffici-ai/uffici-companion/internal/setup"
 	"github.com/uffici-ai/uffici-companion/internal/surface"
 	"github.com/uffici-ai/uffici-companion/internal/textsafe"
 	"github.com/uffici-ai/uffici-companion/internal/transfer"
@@ -218,7 +219,7 @@ func reportRunning(ctx context.Context, config Config, health wstransport.Health
 		// exit code either.
 		say("harness", describeHarness(health.Harness))
 		// 🔴 Reported, never refused (#2406): drift changes no exit code.
-		for _, line := range describeDrift(health.Drift) {
+		for _, line := range describeDrift(health.Drift, health.PluginVersion, health.Version) {
 			say("drift", line)
 		}
 	}
@@ -317,10 +318,18 @@ var driftKinds = []struct {
 // describeDrift is the doctor's lines about the harness's drift from the
 // plugin policy (#1994 decision 13): one per kind present, `none` when the
 // plugin read every kind and found nothing, and `not reported` when the plugin
-// predates the report. A kind the plugin could not read says so rather than
-// reading as clean.
-func describeDrift(drift *wstransport.HealthDrift) []string {
+// sends none. A kind the plugin could not read says so rather than reading as
+// clean.
+//
+// A missing report blames the plugin's age, and advises an upgrade, only when
+// the plugin is older than the companion or its version cannot be read (#3593):
+// a plugin as new as the companion that sends none would not send one after an
+// upgrade either.
+func describeDrift(drift *wstransport.HealthDrift, pluginVersion, companionVersion string) []string {
 	if drift == nil {
+		if order, ok := setup.CompareReleaseVersions(pluginVersion, companionVersion); ok && order >= 0 {
+			return []string{"not reported — this plugin does not report its harness's drift"}
+		}
 		return []string{"not reported — the plugin predates the report; uffici upgrade brings one that does"}
 	}
 	var lines []string

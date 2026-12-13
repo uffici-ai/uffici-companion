@@ -1,0 +1,11 @@
+{
+	"reason": "the frame carries the instance's facts and nothing else",
+	"value": {
+		"type": "facts",
+		"v": 1,
+		"instance": {
+			"adapterVersion": "0.4.1"
+		},
+		"harness": "codex"
+	}
+}

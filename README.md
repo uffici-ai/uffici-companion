@@ -116,7 +116,9 @@ the answer appears under it. If it does not, `uffici doctor` says what is missin
 not on every shell's `PATH` (macOS's default is one). Add
 `export PATH="$HOME/.local/bin:$PATH"` to your shell profile, or call it by its full path.
 
-Every step is announced before it runs. Add `--dry-run` to be told and nothing else: the
+Every step is announced before it runs, and a step still running after ten seconds says so
+every ten seconds. Add `--verbose` to also see each download's address and size, and how long
+every step took. Add `--dry-run` to be told and nothing else: the
 script then installs no binary either. The script is [install.sh](install.sh) in this
 repository — POSIX shell, needing `curl`, `tar` and a SHA-256 tool besides the usual base
 utilities — so you can read it before you run it, and everything past the download is `uffici setup`, a command of the binary itself, so
@@ -282,6 +284,7 @@ uffici setup --harness hermes --gateway-url https://agents.uffici.ai
 | `--no-restart-harness` | Never restart the harness; say how to instead. Wins over `--yes`. |
 | `--plugin-version <x.y.z>` | Pin the plugin release. Default: `--version`, else the version your gateway names, else the latest. |
 | `--dry-run` | Print every action and perform none. Without `--pairing-code`, a key already in place is kept. |
+| `--verbose` | Say how long every step took when it ends; the installer also says each download's address and size. Never prints the pairing code or the key. |
 | `--home <dir>` | The companion's own directory, `~/.uffici` by default. |
 | `--log-shipping on\|off` | Whether this machine's log lines are sent to Uffici (see [What leaves your machine](#what-leaves-your-machine)). Default: as the last setup left it, else `on`. |
 | `--harness-log-level <level>` | The lowest level of the harness's own lines that may leave this machine: `debug`, `info`, `warn` or `error`. Default: as the last setup left it, else `warn`. |
@@ -301,8 +304,8 @@ uffici pair --harness hermes --code XXXX-XXXX
 
 The key arrives at once: no approval, no question. The command prints the agent, the
 organization and the key's last four characters. A code that is not valid any more — used,
-expired, or mistyped — ends the run with "this pairing code is not valid any more"; get a new
-line from the agent's **Advanced** tab, under **Connection** (**Get the command**). If the agents host cannot be reached, the command keeps trying
+replaced by a newer command from the portal, expired, or mistyped — ends the run with "this
+pairing code is not valid any more"; get a new line from the agent's **Advanced** tab, under **Connection** (**Get the command**). If the agents host cannot be reached, the command keeps trying
 while the code could still be valid.
 
 **Without a code** — the administrator approves the code this machine shows. The install line
