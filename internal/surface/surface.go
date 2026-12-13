@@ -145,6 +145,7 @@ func (s *Surface) Drift() *wire.Drift {
 		MCPServers:  slices.Clone(s.drift.MCPServers),
 		Channels:    slices.Clone(s.drift.Channels),
 		LocalMemory: slices.Clone(s.drift.LocalMemory),
+		Instance:    slices.Clone(s.drift.Instance),
 	}
 }
 

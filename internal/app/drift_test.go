@@ -139,6 +139,13 @@ func TestTheDoctorDescribesTheDrift(t *testing.T) {
 			[]string{"other MCP servers: git[2Jhub — their tool calls never pass through Uffici"}},
 		{"nor reorder or disguise it", &wstransport.HealthDrift{MCPServers: []string{"a\u202ebc", "zero\u200bwidth"}, Channels: []string{}, LocalMemory: []string{}}, "", "",
 			[]string{"other MCP servers: abc, zerowidth — their tool calls never pass through Uffici"}},
+		// #3421: a dedicated instance's drift, by code; a plugin with no instance says nothing of it.
+		{"an instance's drift, by code", &wstransport.HealthDrift{MCPServers: []string{}, Channels: []string{}, LocalMemory: []string{}, Instance: []string{"config_hash", "permission_request"}}, "", "",
+			[]string{"instance drift: config_hash, permission_request — the instance differs from what setup laid out; uffici setup lays it out again"}},
+		{"no instance drift reported is not a kind left unread", &wstransport.HealthDrift{MCPServers: []string{}, Channels: []string{}, LocalMemory: []string{}, Instance: nil}, "", "",
+			[]string{"none"}},
+		{"an instance read clean", &wstransport.HealthDrift{MCPServers: []string{}, Channels: []string{}, LocalMemory: []string{}, Instance: []string{}}, "", "",
+			[]string{"none"}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			if got := describeDrift(testCase.drift, testCase.plugin, testCase.companion); !slices.Equal(got, testCase.want) {

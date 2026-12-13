@@ -813,7 +813,7 @@ func healthDrift(drift *wirepkg.Drift) *wstransport.HealthDrift {
 	if drift == nil {
 		return nil
 	}
-	return &wstransport.HealthDrift{MCPServers: drift.MCPServers, Channels: drift.Channels, LocalMemory: drift.LocalMemory}
+	return &wstransport.HealthDrift{MCPServers: drift.MCPServers, Channels: drift.Channels, LocalMemory: drift.LocalMemory, Instance: drift.Instance}
 }
 
 // healthHarness is the attached plugin's harness as `/healthz` carries it

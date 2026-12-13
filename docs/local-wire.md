@@ -77,6 +77,14 @@ credential — and the plugin clips each name to 64 characters and each list to
 its bound itself, so its report can never be the reason a hello is refused. A
 plugin that omits `drift` is one that predates it.
 
+A plugin running a dedicated instance adds a fourth kind, `instance`: the
+instance's own drift, by code — at most 16, each a lowercase word of letters,
+digits and underscores from a closed list the plugin's harness package defines
+(for example `config_hash`), never a path or a file name. It is what the drift
+check read when the instance last started, with what the plugin has found since,
+and it is absent until the instance has started once. `uffici doctor` prints it
+only when the plugin sends it.
+
 `harnessSupport`, optional, is the harness versions this plugin release supports
 and its verdict on `harnessVersion` against them: `range` (the supported versions
 in the plugin's own words, at most 64 characters) and `supported` (a boolean,

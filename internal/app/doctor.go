@@ -306,13 +306,17 @@ func describeTools(tools *wstransport.HealthTools) string {
 var driftKinds = []struct {
 	label, meaning string
 	names          func(*wstransport.HealthDrift) []string
+	// optional is a kind only some plugins report: absent, it prints nothing.
+	optional bool
 }{
 	{"other MCP servers", "their tool calls never pass through Uffici",
-		func(d *wstransport.HealthDrift) []string { return d.MCPServers }},
+		func(d *wstransport.HealthDrift) []string { return d.MCPServers }, false},
 	{"other channels", "this harness also answers there, outside Uffici",
-		func(d *wstransport.HealthDrift) []string { return d.Channels }},
+		func(d *wstransport.HealthDrift) []string { return d.Channels }, false},
 	{"local memory still on", "notes no one in the organization can see or delete; uffici setup turns it off",
-		func(d *wstransport.HealthDrift) []string { return d.LocalMemory }},
+		func(d *wstransport.HealthDrift) []string { return d.LocalMemory }, false},
+	{"instance drift", "the instance differs from what setup laid out; uffici setup lays it out again",
+		func(d *wstransport.HealthDrift) []string { return d.Instance }, true},
 }
 
 // describeDrift is the doctor's lines about the harness's drift from the
@@ -336,6 +340,8 @@ func describeDrift(drift *wstransport.HealthDrift, pluginVersion, companionVersi
 	for _, kind := range driftKinds {
 		names := kind.names(drift)
 		switch {
+		case names == nil && kind.optional:
+			continue
 		case names == nil:
 			lines = append(lines, kind.label+" not reported — the plugin could not read them")
 		case len(names) > 0:

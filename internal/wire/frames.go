@@ -276,6 +276,9 @@ type Drift struct {
 	Channels []string `json:"channels"`
 	// LocalMemory names the settings that keep a memory of the harness's own.
 	LocalMemory []string `json:"localMemory"`
+	// Instance is a dedicated instance's own drift, by code (#3421): nil from a
+	// plugin that has no instance, or predates the field.
+	Instance []string `json:"instance,omitempty"`
 }
 
 // String redacts the token so the struct is safe to format.

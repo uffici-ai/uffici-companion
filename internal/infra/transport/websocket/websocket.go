@@ -105,6 +105,11 @@ type HealthDrift struct {
 	MCPServers  []string `json:"mcpServers"`
 	Channels    []string `json:"channels"`
 	LocalMemory []string `json:"localMemory"`
+	// Instance is a dedicated instance's drift by code (#3421); absent from a
+	// plugin with no instance. Unlike the three kinds above, `omitempty` folds
+	// "read clean" ([]) into "not sent" on /healthz deliberately: the doctor
+	// prints "none" for both, because an instance's drift is optional.
+	Instance []string `json:"instance,omitempty"`
 }
 
 // HealthHarness is the attached plugin's harness as `/healthz` reports it
