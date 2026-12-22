@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -244,7 +245,14 @@ func serve(netListener net.Listener, addr, socket string, options Options) (*Lis
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc(HealthPath, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc(HealthPath, func(w http.ResponseWriter, r *http.Request) {
+		// 🔴 On TCP a browser can reach this port through DNS rebinding (#3697): refuse any
+		// Origin, as the wire does, and any Host that names the port by a hostname other than
+		// localhost — a rebinding page always does. An IP literal (a probe, the doctor) passes.
+		if socket == "" && !healthRequestAllowed(r) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		health := Health{Status: "ok"}
 		if options.Health != nil {
 			health = options.Health()
@@ -261,6 +269,24 @@ func serve(netListener net.Listener, addr, socket string, options Options) (*Lis
 	}
 	go func() { _ = listener.server.Serve(netListener) }()
 	return listener, nil
+}
+
+// healthRequestAllowed reports whether a TCP /healthz request may be answered (#3697): no
+// Origin, and a Host that is "localhost" or an IP literal (with or without a port). Any other
+// name is what a DNS-rebinding page sends, so it is refused.
+func healthRequestAllowed(r *http.Request) bool {
+	if r.Header.Get("Origin") != "" {
+		return false
+	}
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	return net.ParseIP(host) != nil
 }
 
 // upgrade turns an HTTP request into a wire connection.

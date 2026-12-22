@@ -307,6 +307,17 @@ type CompanionHello struct {
 	// the moment this hello is sent; only to a plugin that declared the
 	// capability of that name. Relayed unread.
 	HarnessSettings *HarnessSettingsBlock `json:"harnessSettings,omitempty"`
+	// Machine is what the companion knows of its machine that a confining plugin
+	// must respect (#3673): today the folders its harness never reads or writes.
+	Machine *MachineFacts `json:"machine,omitempty"`
+}
+
+// MachineFacts is the hello's `machine` (#3673).
+type MachineFacts struct {
+	// DenyRoots are absolute folders a plugin never lets its harness read or
+	// write: the folder the companion's own program runs from, when it lies in
+	// the person's home.
+	DenyRoots []string `json:"denyRoots"`
 }
 
 // HarnessSettingsBlock is the harness settings as relayed (#3433): two opaque

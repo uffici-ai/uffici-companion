@@ -798,7 +798,7 @@ uninstall undoes both. For Hermes:
 ## Build and test from source
 
 ```sh
-go vet ./... && golangci-lint run && go test -coverpkg=./... -coverprofile=cover.out ./... && go run ./internal/covercheck -min 90 cover.out
+go vet ./... && golangci-lint run && go test -coverpkg=./... -coverprofile=cover.out ./... && go run ./internal/covercheck -min 90 cover.out && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
 This needs Go (the version pinned in [go.mod](go.mod)) and

@@ -215,6 +215,13 @@ type Step struct {
 	// each one an upload of this request that arrived intact (#2679).
 	Attachments *int `json:"attachments,omitempty"`
 
+	// expectPost (#3263): when set, a matching post's `activity` carries exactly
+	// these `tool` values, in order — an empty list, none at all. ActivityForbids
+	// are strings no `tool` and no `summary` of that list may contain; it needs
+	// ActivityTools, so a step cannot forbid while saying nothing of the list.
+	ActivityTools   *[]string `json:"activityTools,omitempty"`
+	ActivityForbids []string  `json:"activityForbids,omitempty"`
+
 	// expectUpload (#2679): `to` is the Files path it was saved at (absent: attached
 	// to the reply); `contains` a string its bytes must carry.
 	To       string `json:"to,omitempty"`
@@ -487,6 +494,14 @@ func (s *Script) Validate() error {
 			}
 			if (step.Matcher == "contains" || step.Matcher == "matches") && step.Value == "" {
 				return fmt.Errorf("fixture: step %d uses matcher %q with no value, which matches everything", i, step.Matcher)
+			}
+			if len(step.ActivityForbids) > 0 && step.ActivityTools == nil {
+				return fmt.Errorf("fixture: step %d forbids strings in a post's activity without activityTools, which says nothing of the list it reads", i)
+			}
+			for _, forbidden := range step.ActivityForbids {
+				if forbidden == "" {
+					return fmt.Errorf("fixture: step %d forbids an empty string in a post's activity, which every list contains", i)
+				}
 			}
 		case "expectMemory":
 			if !knownMemoryOp(step.Op) {

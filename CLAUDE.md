@@ -19,7 +19,7 @@ contact Uffici.AI through your account or [uffici.ai](https://uffici.ai).
 One entry, in this module's own toolchain. It is what CI runs here:
 
 ```sh
-go vet ./... && golangci-lint run && go test -coverpkg=./... -coverprofile=cover.out ./... && go run ./internal/covercheck -min 90 cover.out
+go vet ./... && golangci-lint run && go test -coverpkg=./... -coverprofile=cover.out ./... && go run ./internal/covercheck -min 90 cover.out && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
 Requires Go (the version pinned in [go.mod](go.mod)) and

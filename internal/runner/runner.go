@@ -537,6 +537,9 @@ func (r *Runner) expectPost(ctx context.Context, step fixture.Step) string {
 			if step.Attachments != nil && !r.attachedIntact(sent, *step.Attachments) {
 				continue
 			}
+			if step.ActivityTools != nil && !activityHolds(sent.Activity, *step.ActivityTools, step.ActivityForbids) {
+				continue
+			}
 			switch matcher {
 			case "contains":
 				if strings.Contains(sent.Text, step.Value) {
@@ -563,7 +566,30 @@ func (r *Runner) expectPost(ctx context.Context, step fixture.Step) string {
 	if step.Attachments != nil {
 		miss += fmt.Sprintf(" carrying %d intact attachment(s)", *step.Attachments)
 	}
+	if step.ActivityTools != nil {
+		// The expected tool names are the script's own; the post's are never printed.
+		miss += fmt.Sprintf(" with activity tools %q and %d forbidden string(s) absent", *step.ActivityTools, len(step.ActivityForbids))
+	}
 	return r.waitFor(ctx, step.WithinMs, matched, miss)
+}
+
+// activityHolds is whether a post's activity carries exactly `tools`, in order,
+// and no `tool` or `summary` in it contains a forbidden string (#3263).
+func activityHolds(activity []contracts.Activity, tools, forbids []string) bool {
+	if len(activity) != len(tools) {
+		return false
+	}
+	for i, entry := range activity {
+		if entry.Tool != tools[i] {
+			return false
+		}
+		for _, forbidden := range forbids {
+			if strings.Contains(entry.Tool, forbidden) || strings.Contains(entry.Summary, forbidden) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // attachedIntact is whether a post carries exactly `want` attachments, each an

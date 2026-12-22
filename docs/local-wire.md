@@ -168,6 +168,13 @@ for a kind with none). The companion checks only that `settings` is an object, t
 ids are non-empty and the block is at most 16 KiB; it never reads a key of it, never
 validates it and never writes it to disk or a log line. The plugin validates it.
 
+`machine.denyRoots`, absent when the companion names nothing, lists absolute folders a
+plugin that confines its harness never lets it read or write, beside the plugin's own
+fixed list: today the real folder the companion's own program runs from, when it
+lies in the person's home, so a sandbox write folder can never overwrite the program that
+runs as the person outside any sandbox. A plugin refuses an extra folder that is, holds or
+lies inside one.
+
 ### `ready` — plugin → companion
 
 The harness can now **answer**. That is not the same as the plugin being

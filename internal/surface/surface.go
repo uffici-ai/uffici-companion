@@ -75,6 +75,7 @@ type Surface struct {
 	prefetch *wire.PrefetchAttachments
 	// workspace is the workspace's path, named in the hello beside `files`.
 	workspace string
+	denyRoots []string
 	// foldersAsked is the ATTACHED plugin's ask for a folder per conversation
 	// (#3255), false while none is connected or when it did not ask.
 	foldersAsked bool
@@ -184,6 +185,10 @@ type Options struct {
 	// Calls maps a `call` op to its handler (#2028). An op missing here is
 	// answered `unknown_op`, never a close.
 	Calls map[string]CallHandler
+	// DenyRoots are the folders the hello names under `machine.denyRoots`
+	// (#3673): a confining plugin never lets its harness read or write them.
+	// Empty sends no `machine`.
+	DenyRoots []string
 	// Workspace is the workspace's path as this companion sees it (#2673), named
 	// in the hello beside the `files` feature; empty serves no files feature.
 	Workspace string
@@ -233,7 +238,7 @@ func New(listener contracts.Listener, manager *requests.Manager, options Options
 	}
 	return &Surface{
 		listener: listener, manager: manager, token: options.Token, log: logger, version: version,
-		calls: options.Calls, workspace: options.Workspace, stateDir: options.StateDir, now: now,
+		calls: options.Calls, workspace: options.Workspace, denyRoots: append([]string{}, options.DenyRoots...), stateDir: options.StateDir, now: now,
 		onHello: options.OnHello, onInstanceFacts: options.OnInstanceFacts, organization: options.Organization,
 	}, nil
 }
@@ -346,7 +351,7 @@ func (s *Surface) handle(ctx context.Context, conn contracts.Conn) {
 	if s.organization != nil {
 		organization = s.organization()
 	}
-	if err := sink.sendCompanionHello(ctx, s.version, features, workspace, organization, block); err != nil {
+	if err := sink.sendCompanionHello(ctx, s.version, features, workspace, organization, block, s.denyRoots); err != nil {
 		s.settingsSend.Unlock()
 		s.closeWith(conn, string(wire.ReasonShuttingDown), connID, "could not answer hello")
 		return
@@ -757,7 +762,7 @@ func (f *frameSink) sendRaw(ctx context.Context, raw []byte) error {
 	return f.conn.Send(bounded, raw)
 }
 
-func (f *frameSink) sendCompanionHello(ctx context.Context, version string, features []string, workspace, organization string, settings *contracts.HarnessSettings) error {
+func (f *frameSink) sendCompanionHello(ctx context.Context, version string, features []string, workspace, organization string, settings *contracts.HarnessSettings, denyRoots []string) error {
 	hello := map[string]any{
 		"v": wire.Version, "type": "hello", "companionVersion": version,
 		// 🔴 What this companion carries beyond every v1 companion: a plugin sends a
@@ -779,6 +784,11 @@ func (f *frameSink) sendCompanionHello(ctx context.Context, version string, feat
 	// Only to a plugin that declared the capability, and only once known (#3433).
 	if settings != nil {
 		hello["harnessSettings"] = settingsField(settings)
+	}
+	// 🔴 The folders a confining plugin must refuse (#3673): the companion's own
+	// program, so a sandbox write folder can never overwrite it. Absent when none.
+	if len(denyRoots) > 0 {
+		hello["machine"] = map[string]any{"denyRoots": denyRoots}
 	}
 	return f.send(ctx, hello)
 }

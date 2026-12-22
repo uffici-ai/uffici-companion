@@ -222,6 +222,50 @@ func TestHealthAnswersOnTheTCPTransport(t *testing.T) {
 	}
 }
 
+// A DNS-rebinding page reaches the TCP listener under its own hostname (#3697): a foreign
+// Host or any Origin is refused; localhost and IP literals (probes, the doctor) still pass.
+func TestHealthRefusesAForeignHostOrAnOrigin(t *testing.T) {
+	listener, err := Listen(Options{Kind: contracts.TransportTCP, TCPAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	_, port, _ := net.SplitHostPort(listener.Addr())
+
+	cases := []struct {
+		name   string
+		host   string
+		origin string
+		want   int
+	}{
+		{"a rebinding hostname", "attacker.example:" + port, "", http.StatusForbidden},
+		{"a bare foreign hostname", "attacker.example", "", http.StatusForbidden},
+		{"an Origin on a loopback host", "127.0.0.1:" + port, "http://127.0.0.1:" + port, http.StatusForbidden},
+		{"the loopback address", "127.0.0.1:" + port, "", http.StatusOK},
+		{"IPv6 loopback", "[::1]:" + port, "", http.StatusOK},
+		{"localhost", "localhost:" + port, "", http.StatusOK},
+		{"a pod IP probe", "10.1.2.3:" + port, "", http.StatusOK},
+	}
+	for _, c := range cases {
+		request, err := http.NewRequest(http.MethodGet, "http://"+listener.Addr()+HealthPath, nil) //nolint:noctx // a test probe
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		request.Host = c.host
+		if c.origin != "" {
+			request.Header.Set("Origin", c.origin)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != c.want {
+			t.Errorf("%s: /healthz answered %d, want %d", c.name, response.StatusCode, c.want)
+		}
+	}
+}
+
 // `uffici doctor` reads a running companion's doorbell over the same socket a
 // plugin uses (#2257), and learns "nothing is running" from an absent one.
 func TestReadHealthReadsARunningCompanionOverTheSocket(t *testing.T) {
