@@ -34,8 +34,8 @@ func pluginAsset(plugin, kind string) string {
 // runPluginSetup is `uffici setup --plugin` (#3254): the order of requirement
 // 36. BEFORE pairing, with nothing written to the home and no code spent on a
 // refusal: the version, the asset, the manifest, the homes the manifest
-// refuses, the tools it requires, the notice and the preflight. THEN the
-// pairing, the plugin's directories and install steps, the record, the
+// refuses, the tools it requires, the notice, the preflight and the local
+// policy's questions. THEN the pairing, the policy, the plugin's directories and install steps, the record, the
 // sign-in, and only then the service — so the companion never starts without
 // the record of the plugin it must run.
 func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
@@ -89,9 +89,28 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 		}
 	}
 
+	// What the agent's page may set here (#3687): asked before pairing, written
+	// after it and before anything of the plugin runs.
+	policy, err := decidePolicy(opts, m.Settings, say)
+	if err != nil {
+		return fail(ExitConfig, "%v", err)
+	}
+
+	// An interrupt does not end the wait for a line, so the answers after one
+	// are not answers.
+	if ctx.Err() != nil {
+		return fail(ExitFailed, "interrupted; nothing was installed and no pairing code was used")
+	}
+
 	// THEN: pairing.
 	if code := pairStep(ctx, opts, out); code != ExitOK {
 		return code
+	}
+	if policy != nil {
+		say("step: write this machine's local policy to %s", filepath.Join(opts.CompanionHome, PolicyFile))
+		if err := writePolicy(opts.CompanionHome, *policy); err != nil {
+			return fail(ExitFailed, "writing this machine's local policy: %v", err)
+		}
 	}
 
 	versionDir := staged.homes.Version(staged.version)

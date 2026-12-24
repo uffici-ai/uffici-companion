@@ -20,7 +20,7 @@ import (
 // 6): removed by name by `uffici uninstall`, never by reading them. Anything
 // else in the home is removed only when it is a directory marked for the home.
 var HomeOwnFiles = []string{
-	"agent-key", "wire-token", "wire.sock", "instance-id", RecordFile, "state", "sigstore", created.Marker,
+	"agent-key", "wire-token", "wire.sock", "instance-id", RecordFile, PolicyFile, "state", "sigstore", created.Marker,
 }
 
 // homeOwnPattern matches a key file a write left behind half done.

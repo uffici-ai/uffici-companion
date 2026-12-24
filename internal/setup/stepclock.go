@@ -168,6 +168,12 @@ func (c *stepClock) hold(opts Options) Options {
 			return yes, answered
 		}
 	}
+	if ask := opts.Ask; ask != nil {
+		opts.Ask = func(prompt string) (line string, answered bool) {
+			c.held(func() { line, answered = ask(prompt) })
+			return line, answered
+		}
+	}
 	if pause := opts.Pause; pause != nil {
 		opts.Pause = func(lead []string, prompt string) (ok bool) {
 			c.held(func() { ok = pause(lead, prompt) })

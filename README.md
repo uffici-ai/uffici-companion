@@ -649,6 +649,45 @@ revision it holds, and the size of a block it refused — never a value.
 `uffici doctor --reset-settings` runs only the plugin's own check with `--reset-settings`
 added and prints its answer; what that resets is the plugin's to say.
 
+#### Limit what Uffici can set on this machine
+
+The harness's settings are changed on the agent's page in Uffici and reach this machine
+through the agents gateway, unsigned. A local policy, `$UFFICI_HOME/policy.json`, is your cap
+on them: the plugin refuses a setting above it and runs that setting's default instead.
+
+`uffici setup` asks for it at the terminal, before it pairs, for each setting that widens what
+the harness may do on the machine. Enter keeps the default. The file is yours after that:
+setup never replaces it, and nothing Uffici sends can change it.
+
+```json
+{
+  "version": 1,
+  "settings": {
+    "sandbox.network": { "allow": [] },
+    "sandbox.extraReadFolders": { "under": ["/srv/shared"] },
+    "sandbox.extraWriteFolders": { "under": [] },
+    "approvals": { "allow": ["ask"] }
+  }
+}
+```
+
+- `allow` lists the values a setting may take beside its default. `under` lists the folders a
+  list of folders must stay inside, links followed. One folder outside refuses the whole list.
+- A setting that widens the machine and is not in the file keeps its default. Any other
+  setting can be capped by adding it.
+- The file must be a regular file, owned by you or root, that no other user can write. One
+  that is not, or that cannot be read as above, puts every setting at its default.
+- With no file, nothing is capped. That is the case on a machine set up before this existed,
+  and after `uffici setup --yes`, which asks nothing. To cap it, write the file yourself (mode
+  `600`), or run `uffici setup` again from a terminal.
+- An edit applies when the harness next starts: restart the companion to apply it at once.
+- `uffici doctor` shows the policy and which settings it refuses now.
+
+The policy caps what Uffici sends. It does not hold against a program that already runs as
+your user outside the sandbox, such as a command a person allowed under `approvals`: that
+program can edit the file. A plugin from before this existed ignores it, so a downgrade past
+that version removes the cap.
+
 Plugin authors: the wire is specified in [docs/local-wire.md](docs/local-wire.md), the
 manifest's schema is [internal/setup/manifest.schema.json](internal/setup/manifest.schema.json),
 and a scripted stand-in for Uffici lets a plugin be tested without an account
@@ -751,8 +790,8 @@ question; with no terminal and no `--yes` it removes nothing). Then it:
   harness instance, signing it out), and goes on if that fails, saying so;
 - removes every directory the companion created and marked for this home — its plugins,
   their data, the harness instance and the workspace — and the companion's own files in the
-  home: the agent key, the wire token and socket, `setup.json`, `state/` and the signature
-  cache. A directory it did not create is left where it is and named, with the reason; so
+  home: the agent key, the wire token and socket, `setup.json`, `policy.json`, `state/` and
+  the signature cache. A directory it did not create is left where it is and named, with the reason; so
   is the home itself when something is left in it;
 - in a workspace you named with `UFFICI_WORKSPACE`, removes only the companion's own
   folders in it and leaves the workspace and everything else, even when the companion

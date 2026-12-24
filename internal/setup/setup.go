@@ -85,6 +85,9 @@ type Options struct {
 	// harness alone.
 	RestartHarness RestartChoice
 	Confirm        func(question string) (yes, answered bool)
+	// Ask reads one line at the terminal for the local policy (#3687); false,
+	// or a nil Ask, is nobody to answer.
+	Ask func(prompt string) (line string, answered bool)
 	// Pause waits at the terminal while the person restarts a harness the
 	// companion cannot restart itself (#2688); false when nobody answered.
 	Pause func(lead []string, prompt string) bool

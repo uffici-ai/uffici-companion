@@ -503,6 +503,7 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 		Verbose:        *verbose,
 		RestartHarness: restartChoice,
 		Confirm:        terminalConfirm(stdout),
+		Ask:            typedConfirm(openTTY, stdout),
 		Pause:          terminalPause(stdout),
 		GOOS:           runtime.GOOS,
 		UserHome:       userHome,

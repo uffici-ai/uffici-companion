@@ -57,7 +57,7 @@ func newUninstallRig(t *testing.T) *uninstallRig {
 		mustDo(t, created.MkdirAll(dir, 0o700, r.home))
 	}
 	for name, body := range map[string]string{
-		"agent-key": "key", "wire-token": "token", "instance-id": "id", RecordFile: "{}",
+		"agent-key": "key", "wire-token": "token", "instance-id": "id", RecordFile: "{}", PolicyFile: "{}",
 		"state/plugin-status.json":                                      "{}",
 		"instances/codex/.codex/auth.json":                              "signed-in",
 		"workspace/conversations/" + conversationFolder + "/report.pdf": "x",
