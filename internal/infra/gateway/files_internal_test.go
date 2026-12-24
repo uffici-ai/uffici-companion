@@ -50,6 +50,16 @@ func TestReprDigestNamesTheCRC32C(t *testing.T) {
 	}
 }
 
+// #3786: a file the policy refuses reaches the plugin with the gateway's own sentence, never the
+// companion's generic transfer instruction.
+func TestFileRefusedRelaysTheGatewaysSentence(t *testing.T) {
+	sentence := "Web pages, SVG images and scripts are not accepted, so it was not added."
+	got := tusError(tus.ClientError{Code: 415, Body: []byte(`{"error":{"class":"file_refused","instruction":"` + sentence + `","retryable":false,"details":{"code":"file_refused","reason":"active_content"}}}`)})
+	if got.Class != "file_refused" || got.Retryable || got.Instruction != sentence {
+		t.Fatalf("tusError(415 file_refused) = %+v, want class file_refused, not retryable, the gateway's sentence", got)
+	}
+}
+
 // Every way go-tus or the transport can fail is classified — and only the
 // classes that heal are retried.
 func TestTusErrorsAreClassified(t *testing.T) {
@@ -66,6 +76,8 @@ func TestTusErrorsAreClassified(t *testing.T) {
 		{tus.ClientError{Code: 503, Body: []byte(`{"error":{"class":"platform_unavailable","instruction":"x","retryable":false}}`)}, "platform_unavailable", true},
 		{tus.ClientError{Code: 460, Body: []byte(`{"error":{"class":"checksum_mismatch","instruction":"x","retryable":false}}`)}, "checksum_mismatch", false},
 		{tus.ClientError{Code: 403, Body: []byte(`<html>challenge</html>`)}, ClassEdgeChallenge, false},
+		// #3786: the file policy's refusal is terminal and keeps its class.
+		{tus.ClientError{Code: 415, Body: []byte(`{"error":{"class":"file_refused","instruction":"x","retryable":false,"details":{"code":"file_refused","reason":"active_content"}}}`)}, "file_refused", false},
 		{tus.ClientError{Code: 429, Body: []byte(`{"error":{"class":"rate_limited","instruction":"x","retryable":true,"details":{"retryAfterSeconds":"3"}}}`)}, "rate_limited", true},
 		{&Error{Class: "already", Retryable: true}, "already", true},
 	}
