@@ -168,6 +168,13 @@ for a kind with none). The companion checks only that `settings` is an object, t
 ids are non-empty and the block is at most 16 KiB; it never reads a key of it, never
 validates it and never writes it to disk or a log line. The plugin validates it.
 
+`machine.denyRoots`, absent when the companion names nothing, lists absolute folders a
+plugin that confines its harness never lets it read or write, beside the plugin's own
+fixed list: today the real folder the companion's own program runs from, when it
+lies in the person's home, so a sandbox write folder can never overwrite the program that
+runs as the person outside any sandbox. A plugin refuses an extra folder that is, holds or
+lies inside one.
+
 ### `ready` — plugin → companion
 
 The harness can now **answer**. That is not the same as the plugin being
@@ -433,7 +440,7 @@ after a dropped connection.
 - **`files.upload`** `{requestId, localPath, to?, overwrite?}` → `{ref, id, name, size}` or `{path, size}`. `localPath` is relative to the workspace, or absolute and inside it. Without `to`, the file is attached to the request's reply: the next `post` carries it, and `{ref, id, name}` is that attachment. With `to`, it is saved into Files at that path and the answer is the `path` it got; `overwrite: true` replaces a file already there, which asks a person first.
 - A `requestId` the companion did not deliver is `not_permitted`, and nothing is sent.
 - 🔴 **A path the workspace fence refuses** — a `..`, a path outside the workspace, a link leading out of it, a hidden name such as `.env` or `.ssh` — is `not_permitted` with `upstream` `{"class": "path_refused"}` and a sentence. A `localPath` naming no regular file is `malformed_payload` with `{"class": "local_file_missing"}`. Neither ever reaches Uffici.
-- A refusal or failure from Uffici is `upstream_failed`, with Uffici's class in `upstream` (`transfer_denied`, `needs_approval`, `file_exists`, `file_too_large`, `destination_refused`, …) and its sentence as the `instruction`. A download whose bytes do not match Uffici's size or checksum is discarded and answered `{"class": "checksum_mismatch"}` or `{"class": "size_mismatch"}`.
+- A refusal or failure from Uffici is `upstream_failed`, with Uffici's class in `upstream` (`transfer_denied`, `needs_approval`, `file_exists`, `file_too_large`, `file_refused`, `destination_refused`, …) and its sentence as the `instruction`. A download whose bytes do not match Uffici's size or checksum is discarded and answered `{"class": "checksum_mismatch"}` or `{"class": "size_mismatch"}`.
 - A transfer dropped mid-file resumes from where it stopped, inside the same call: an upload from the offset Uffici holds, a download from the bytes already written. The call's `deadlineMs` bounds the whole transfer, so a plugin moving a large file gives the call a long deadline.
 - A request that is stopped, superseded, expires or closes takes its transfers with it, and nothing half-written is left in the workspace.
 - Neither paths, file names nor anything Uffici granted reach a log line. The companion logs one line per transfer: the op, the request, a transfer id, the byte count and the class.

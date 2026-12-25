@@ -565,3 +565,35 @@ func TestTheHelloNamesTheOrganization(t *testing.T) {
 		_ = conn.Close("")
 	}
 }
+
+// The hello names the machine's deny roots when it has any (#3673): a confining
+// plugin refuses a sandbox folder that would reach the companion's own program.
+func TestTheHelloNamesTheMachineDenyRoots(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		roots []string
+	}{
+		{"named", []string{"/home/agent/.local/bin"}},
+		{"none", nil},
+	} {
+		r := newRigWith(t, Options{DenyRoots: tc.roots})
+		conn, err := r.listener.Dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		send(t, conn, map[string]any{
+			"v": 1, "type": "hello", "harness": "h", "harnessVersion": "1", "pluginVersion": "1",
+			"token": testToken, "contextBudgetTokens": 1000,
+		})
+		hello := receive(t, conn)
+		machine, present := hello["machine"].(map[string]any)
+		if tc.roots == nil {
+			if _, ok := hello["machine"]; ok {
+				t.Errorf("%s: a hello with no roots carried machine %v", tc.name, hello["machine"])
+			}
+		} else if !present || len(machine["denyRoots"].([]any)) != 1 || machine["denyRoots"].([]any)[0] != tc.roots[0] {
+			t.Errorf("%s: machine %v, want denyRoots %v", tc.name, hello["machine"], tc.roots)
+		}
+		_ = conn.Close("")
+	}
+}

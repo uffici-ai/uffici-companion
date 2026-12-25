@@ -541,6 +541,8 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 	var supervisor atomic.Pointer[pluginrun.Supervisor]
 	wire, err = surface.New(listener, manager, surface.Options{
 		Token: token, Logger: logger, Version: config.Version, Workspace: workspace,
+		// 🔴 The companion's own program, refused to every sandbox folder (#3673).
+		DenyRoots: programDenyRoots(os.Executable, os.UserHomeDir),
 		// The plugin's last status report, kept for `uffici doctor` (#3255).
 		StateDir: filepath.Join(config.Home, surface.StateDir),
 		Calls: callHandlers(map[string]surface.CallHandler{
@@ -1226,6 +1228,33 @@ func BackfillMarkers(config Config) {
 func (c Config) WorkspaceNamed() bool { return c.WorkspaceFrom == "UFFICI_WORKSPACE" }
 
 // insideDir reports whether path is strictly inside dir, lexically.
+// programDenyRoots is the hello's `machine.denyRoots` (#3673): the real folder the
+// companion's program runs from, when it lies inside the person's home — the one
+// place a sandbox write folder could reach it and an overwritten program runs as the
+// person outside any sandbox. A system folder needs no entry (the person cannot write
+// it), and one like /opt/homebrew/bin must stay readable. Nil when unknown.
+func programDenyRoots(executable func() (string, error), userHome func() (string, error)) []string {
+	program, err := executable()
+	if err != nil || program == "" {
+		return nil
+	}
+	if resolved, err := filepath.EvalSymlinks(program); err == nil {
+		program = resolved
+	}
+	home, err := userHome()
+	if err != nil || home == "" {
+		return nil
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	dir := filepath.Dir(program)
+	if !insideDir(dir, home) {
+		return nil
+	}
+	return []string{dir}
+}
+
 func insideDir(path, dir string) bool {
 	return filepath.Clean(path) != filepath.Clean(dir) && created.Within(filepath.Clean(path), filepath.Clean(dir))
 }

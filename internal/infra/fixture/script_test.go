@@ -87,6 +87,21 @@ func TestValidateRefusesTheWaysAScriptCanAssertNothing(t *testing.T) {
 			"matches everything",
 		},
 		{
+			// #3263: a forbid with no list read says nothing the step can check.
+			"an activityForbids with no activityTools",
+			func(s *Script) {
+				s.Steps = append(s.Steps, Step{Step: "expectPost", ActivityForbids: []string{"secret"}})
+			},
+			"without activityTools",
+		},
+		{
+			"an activityForbids holding an empty string",
+			func(s *Script) {
+				s.Steps = append(s.Steps, Step{Step: "expectPost", ActivityTools: &[]string{"command"}, ActivityForbids: []string{""}})
+			},
+			"every list contains",
+		},
+		{
 			"an unknown matcher",
 			func(s *Script) {
 				s.Steps = append(s.Steps, Step{Step: "expectPost", Matcher: "vaguely"})

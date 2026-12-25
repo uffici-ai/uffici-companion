@@ -98,6 +98,7 @@
 		"grant_refused",
 		"file_changed",
 		"checksum_mismatch",
+		"file_refused",
 		"window_closed",
 		"person_requested",
 		"unsupported"

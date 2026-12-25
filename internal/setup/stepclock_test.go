@@ -93,11 +93,15 @@ func TestTheClockIsSilentWhileThePersonIsAsked(t *testing.T) {
 	clock := newStepClock(term, false, 40*time.Millisecond, time.Now)
 	opts := clock.hold(Options{
 		Confirm: func(string) (bool, bool) { time.Sleep(250 * time.Millisecond); return true, true },
+		Ask:     func(string) (string, bool) { time.Sleep(250 * time.Millisecond); return "y", true },
 		Pair:    func(context.Context) int { time.Sleep(250 * time.Millisecond); return 0 },
 	})
 	_, _ = clock.Write([]byte("step: pair this machine with your agent\n"))
 	if yes, answered := opts.Confirm("Install this key? [Y/n] "); !yes || !answered {
 		t.Fatal("the held question lost its answer")
+	}
+	if line, answered := opts.Ask("Folders: "); line != "y" || !answered {
+		t.Fatal("the held line lost its answer")
 	}
 	if code := opts.Pair(context.Background()); code != 0 {
 		t.Fatalf("the held pairing lost its exit %d", code)

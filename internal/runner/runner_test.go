@@ -56,6 +56,8 @@ type autoPlugin struct {
 	// An ack moves the request past `delivered`, which is all a reconnect
 	// redelivers, so a scenario about redelivery must not race one.
 	noAck bool
+	// activity is the post's reported harness-tool use (#3263).
+	activity []contracts.Activity
 	// beforePost runs between the ack and the post — a turn calling a tool (#2349).
 	beforePost func(ctx context.Context, requestID string)
 
@@ -85,7 +87,14 @@ func (a *autoPlugin) SendBrief(ctx context.Context, brief requests.Brief) error 
 		if a.beforePost != nil {
 			a.beforePost(ctx, brief.RequestID)
 		}
-		_ = a.manager.OnPost(ctx, "conn-1", brief.RequestID, a.answer, extrasFor(a.question))
+		extras := extrasFor(a.question)
+		if a.activity != nil {
+			if extras == nil {
+				extras = &contracts.PostExtras{}
+			}
+			extras.Activity = a.activity
+		}
+		_ = a.manager.OnPost(ctx, "conn-1", brief.RequestID, a.answer, extras)
 		if a.noClose {
 			return
 		}
@@ -1037,5 +1046,47 @@ func TestARingAfterAnAnsweredCloseStartsAtTheCommittedOffset(t *testing.T) {
 	}
 	if len(briefs[1].Delta) != 1 || briefs[1].Delta[0].ID != "e3" {
 		t.Fatalf("the second brief re-carried earlier entries: %+v", briefs[1].Delta)
+	}
+}
+
+// 🔴 #3263: `activityTools` is met only by a post whose activity carries exactly
+// those tool values, in order; `activityForbids` fails a post whose activity names a
+// forbidden string in a tool or a summary.
+func TestExpectPostReadsThePostsActivity(t *testing.T) {
+	run := func(tools []string, forbids []string, activity []contracts.Activity) bool {
+		t.Helper()
+		steps := []fixture.Step{
+			{Step: "ring", Conversation: "invoices", Reason: "mentioned", CauseEntry: "e2", ThroughCursor: "c0002"},
+			{Step: "expectPost", ActivityTools: &tools, ActivityForbids: forbids, WithinMs: 300},
+		}
+		plugin := &autoPlugin{session: requests.SessionFresh, answer: "done", activity: activity}
+		result, err := newRig(t, script(steps, fixture.Assertions{}), plugin).runner.Run(context.Background())
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		return result.OK()
+	}
+	ran := []contracts.Activity{{Tool: "command", Summary: "Ran a command"}}
+	if !run([]string{"command"}, []string{"[command-canary]"}, ran) {
+		t.Fatal("a post carrying exactly the expected activity did not meet the step")
+	}
+	if run([]string{"command", "command"}, nil, ran) {
+		t.Fatal("a post with fewer activity entries than expected met the step")
+	}
+	if run([]string{"edit"}, nil, ran) {
+		t.Fatal("a post whose activity names another tool met the step")
+	}
+	if run([]string{}, nil, ran) {
+		t.Fatal("an empty activityTools was met by a post that carried activity")
+	}
+	if !run([]string{}, nil, nil) {
+		t.Fatal("an empty activityTools was not met by a post with no activity")
+	}
+	leaked := []contracts.Activity{{Tool: "command", Summary: "cat [command-canary] file"}}
+	if run([]string{"command"}, []string{"[command-canary]"}, leaked) {
+		t.Fatal("a summary holding a forbidden string met the step")
+	}
+	if run([]string{"command"}, []string{"comm"}, ran) {
+		t.Fatal("a tool name holding a forbidden string met the step")
 	}
 }

@@ -82,7 +82,7 @@ Keyed by a name the steps use; `id` is what travels the wire.
 | `appendEntries` | Adds entries mid-run — a message arriving while the agent answers |
 | `expectAck` | Waits for an ack on the current request: `outcome`, `session`, `withinMs` |
 | `expectOpener` / `expectNoOpener` | Whether **this** request earned an opener |
-| `expectPost` | Waits for a post: `matcher` (`nonEmpty`, `contains`, `matches`, `question`), `value`. `question` is met only by a post that carried a question — the question card, never a question asked in plain text. With `attachments`, the post must carry exactly that many, each an upload of its request that arrived with the CRC32C its grant was minted for |
+| `expectPost` | Waits for a post: `matcher` (`nonEmpty`, `contains`, `matches`, `question`), `value`. `question` is met only by a post that carried a question — the question card, never a question asked in plain text. With `attachments`, the post must carry exactly that many, each an upload of its request that arrived with the CRC32C its grant was minted for. With `activityTools`, the post's `activity` must carry exactly those `tool` values, in order (an empty list: none), and with `activityForbids` beside it no `tool` or `summary` of that list may contain any of those strings; the loader refuses `activityForbids` alone. Neither prints the post's list |
 | `expectNoPost` | Asserts no post arrives for this request within `forMs` |
 | `expectClose` | Waits for the close: `outcome` |
 | `expectOffset` | Reads the store: `conversation`, `cursor` |
@@ -210,6 +210,7 @@ asserting less than its author believed:
 - a ring naming a conversation the script does not declare;
 - a cause entry that is neither declared nor appended by an earlier step;
 - a `contains` matcher with no value, which matches every post;
+- an `activityForbids` with no `activityTools`, or forbidding an empty string;
 - an `expectToolCall` with no `name`, which matches every call;
 - an `expectMemory` naming an op that is not one of the four, which nothing could meet;
 - memory taken down in a conversation the script does not declare;

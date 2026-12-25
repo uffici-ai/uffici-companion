@@ -252,6 +252,19 @@
           "maximum": 20,
           "description": "expectPost (#2679): a matching post carries exactly this many attachments, each an upload of the request that arrived intact."
         },
+        "activityTools": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "maxItems": 50,
+          "description": "expectPost (#3263): a matching post's activity carries exactly these tool values, in order; an empty list, none."
+        },
+        "activityForbids": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "maxItems": 20,
+          "description": "expectPost (#3263): strings no tool and no summary of a matching post's activity may contain. Needs activityTools."
+        },
         "to": {
           "type": "string",
           "minLength": 1,
