@@ -67,7 +67,11 @@ func (d *Double) openPairing(w http.ResponseWriter, r *http.Request) {
 		// The portal claimed the code and sealed the key before the gateway
 		// answered: the first poll is `paired`, and the code is spent.
 		delete(d.PairingOffers, body.Code)
-		if err := d.sealLocked(p, offer.AgentID, offer.OrgSlug, offer.AgentSlug, offer.Key); err != nil {
+		organizationID := ""
+		if body.SealBinding == 2 {
+			organizationID = offer.OrganizationID
+		}
+		if err := d.sealInLocked(p, offer.AgentID, organizationID, offer.OrgSlug, offer.AgentSlug, offer.Key); err != nil {
 			d.mu.Unlock()
 			d.refuse("pairing offer: " + err.Error())
 			fail(w, http.StatusInternalServerError, "platform_error")
@@ -85,6 +89,50 @@ func (d *Double) openPairing(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_, _ = w.Write(answer)
+}
+
+// previewPairing serves `POST /v1/pairings/preview` (#3426): which agent an
+// offered code is for, spending nothing — `not_found` for any other code.
+func (d *Double) previewPairing(w http.ResponseWriter, r *http.Request) {
+	if answer, ok := d.next("pairing-preview"); ok {
+		writeInjected(w, answer)
+		return
+	}
+	if r.Header.Get("Authorization") != "" {
+		d.refuse("pairing preview: sent an Authorization header")
+	}
+	raw := readBody(r)
+	if err := protocol.Validate("pairing-preview-request", raw); err != nil {
+		d.refuse("pairing preview: " + err.Error())
+		fail(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	var body protocol.PairingPreviewRequest
+	_ = json.Unmarshal(raw, &body)
+	d.mu.Lock()
+	offer, offered := d.PairingOffers[body.Code]
+	d.previews++
+	d.mu.Unlock()
+	if !offered || offer.OrganizationID == "" {
+		fail(w, http.StatusNotFound, "not_found")
+		return
+	}
+	answer, _ := json.Marshal(protocol.PairingPreviewResponse{
+		AgentID: offer.AgentID, AgentSlug: offer.AgentSlug, OrganizationID: offer.OrganizationID,
+		InstalledElsewhere: offer.InstalledElsewhere,
+	})
+	if err := protocol.Validate("pairing-preview-response", answer); err != nil {
+		d.refuse("pairing preview answer: " + err.Error())
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(answer)
+}
+
+// Previews counts the pairing previews the double answered or refused.
+func (d *Double) Previews() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.previews
 }
 
 // pollPairing serves `GET /v1/pairings/{id}` — the poll token, then the key once.
@@ -119,6 +167,11 @@ func (d *Double) pollPairing(w http.ResponseWriter, r *http.Request) {
 // honours it: the agent the key is for, and the key the portal would mint.
 type PairingOffer struct {
 	AgentID, OrgSlug, AgentSlug, Key string
+	// OrganizationID is the agent's organization; only an offer that names one is
+	// previewable, as the platform answers (#3426).
+	OrganizationID string
+	// InstalledElsewhere is the preview's word that another machine ran the agent.
+	InstalledElsewhere bool
 }
 
 // OfferPairing plays the admin asking the portal for a command: `code` pairs
@@ -127,6 +180,14 @@ func (d *Double) OfferPairing(code, agentID, orgSlug, agentSlug, key string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.PairingOffers[code] = PairingOffer{AgentID: agentID, OrgSlug: orgSlug, AgentSlug: agentSlug, Key: key}
+}
+
+// OfferPairingIn is OfferPairing with the agent's organization, so the code can
+// be previewed and a SealBinding 2 pairing binds it (#3426).
+func (d *Double) OfferPairingIn(code string, offer PairingOffer) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.PairingOffers[code] = offer
 }
 
 // ApprovePairing plays the admin in the portal: it seals `key` to the pairing
@@ -146,13 +207,23 @@ func (d *Double) ApprovePairing(code, agentID, orgSlug, agentSlug, key string) e
 
 // sealLocked leaves `key` sealed for pairing p's poll. The caller holds d.mu.
 func (d *Double) sealLocked(p *pendingPairing, agentID, orgSlug, agentSlug, key string) error {
-	sealed, err := sealForTest(key, p.request.PublicKey, p.id+"\n"+agentID+"\n"+orgSlug+"\n"+agentSlug)
+	return d.sealInLocked(p, agentID, "", orgSlug, agentSlug, key)
+}
+
+// sealInLocked seals with the organization bound as the fifth line when one is
+// given — the second binding (#3426) — and names it in the paired answer.
+func (d *Double) sealInLocked(p *pendingPairing, agentID, organizationID, orgSlug, agentSlug, key string) error {
+	aad := p.id + "\n" + agentID + "\n" + orgSlug + "\n" + agentSlug
+	if organizationID != "" {
+		aad += "\n" + organizationID
+	}
+	sealed, err := sealForTest(key, p.request.PublicKey, aad)
 	if err != nil {
 		return err
 	}
 	p.paired = &protocol.PairingPollResponse{
 		Status: protocol.PairingPaired, AgentID: agentID, OrgSlug: orgSlug, AgentSlug: agentSlug,
-		KeyLast4: key[len(key)-4:], Sealed: &sealed,
+		OrganizationID: organizationID, KeyLast4: key[len(key)-4:], Sealed: &sealed,
 	}
 	return nil
 }

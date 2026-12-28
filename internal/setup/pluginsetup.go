@@ -56,6 +56,11 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 	}
 	defer staged.cleanup()
 	m := staged.manifest
+	// 🔴 Homes of one user are kept apart by each plugin's confinement (#3426
+	// requirement 16): the new plugin must declare it too, before any code is spent.
+	if opts.RequireConfined && !m.ConfinesCommands {
+		return fail(ExitConfig, "this machine already runs another agent, and plugin %s does not confine its commands, so it cannot share an operating-system user with it — use a separate operating-system user for it. Nothing was paired", m.Name)
+	}
 
 	// The notice, confirmed before any code is spent (requirement 13).
 	say("%s", strings.TrimRight(staged.notice, "\n"))
@@ -105,6 +110,9 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 	// THEN: pairing.
 	if code := pairStep(ctx, opts, out); code != ExitOK {
 		return code
+	}
+	if err := recordAgent(opts, out); err != nil {
+		return fail(ExitFailed, "%v", err)
 	}
 	if policy != nil {
 		say("step: write this machine's local policy to %s", filepath.Join(opts.CompanionHome, PolicyFile))

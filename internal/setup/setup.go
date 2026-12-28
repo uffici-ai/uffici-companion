@@ -70,6 +70,12 @@ type Options struct {
 	// into the service. The caller resolves them: a flag, else what the last
 	// setup recorded, else on and warn.
 	Logs LogSettings
+	// Agent is what this home's agent.json will say once the key is installed
+	// (#3426); nil writes none (no preview named the agent).
+	Agent *AgentIdentity
+	// RequireConfined refuses a plugin that does not declare confinesCommands,
+	// before the code is spent: another home shares this user (#3426).
+	RequireConfined bool
 
 	NoPair, NoService, AssumeYes, DryRun bool
 	// Verbose prints how long every step took when it ends (#3507); without
@@ -172,6 +178,15 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 		return nil
 	}
 
+	// 🔴 Homes of one user are kept apart by each plugin's confinement (#3426
+	// requirement 16). A plugin that runs inside its harness declares none, so it
+	// never shares an operating-system user with another agent — a repair or a
+	// re-run included — refused before any code is spent.
+	if opts.RequireConfined && opts.Harness != "" {
+		_, _ = fmt.Fprintf(out, "uffici setup: this machine already runs another agent, and the plugin for %s runs inside it without confining its commands, so it cannot share an operating-system user with it — use a separate operating-system user for it. Nothing was paired\n", opts.Harness)
+		return ExitConfig
+	}
+
 	// 🔴 A re-run on a machine that has this harness's plugin checks what the
 	// plugin step will need BEFORE it pairs or restarts the service (#3542), from
 	// the installed plugin's manifest: a harness tool missing from this shell's
@@ -191,6 +206,10 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	// start limit on the way.
 	if code := pairStep(ctx, opts, out); code != ExitOK {
 		return code
+	}
+	if err := recordAgent(opts, out); err != nil {
+		_, _ = fmt.Fprintf(out, "uffici setup: %v\n", err)
+		return ExitFailed
 	}
 
 	if !opts.NoService {
@@ -296,6 +315,33 @@ func pairStep(ctx context.Context, opts Options, out io.Writer) int {
 		}
 	}
 	return ExitOK
+}
+
+// recordAgent writes the home's agent.json once its key is in place, and lists
+// a home set up outside the default home and the profiles directory in
+// elsewhere.json, so every later command finds it (#3426 requirements 8, 11).
+func recordAgent(opts Options, out io.Writer) error {
+	// An agent with no id is one no preview or pairing named (a run with
+	// --no-pair, or a pairing that did not happen): there is nothing to write.
+	named := opts.Agent != nil && opts.Agent.AgentID != ""
+	if opts.DryRun {
+		if named {
+			_, _ = fmt.Fprintf(out, "would write %s\n", filepath.Join(opts.CompanionHome, AgentFile))
+		}
+		return nil
+	}
+	if named {
+		if err := WriteAgentIdentity(opts.CompanionHome, *opts.Agent); err != nil {
+			return fmt.Errorf("naming this home's agent: %w", err)
+		}
+	}
+	// Only a home that now holds its agent's key is a home to list.
+	if opts.UserHome != "" && !opts.NoPair {
+		if err := RememberElsewhere(opts.UserHome, opts.CompanionHome); err != nil {
+			return fmt.Errorf("listing this home: %w", err)
+		}
+	}
+	return nil
 }
 
 // pluginRepo is the release repository of the plugin a setup installs: the

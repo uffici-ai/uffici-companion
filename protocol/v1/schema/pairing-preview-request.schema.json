@@ -1,0 +1,16 @@
+{
+	"$id": "https://uffici.ai/schemas/agents/v1/pairing-preview-request.schema.json",
+	"title": "pairing-preview-request",
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"type": "object",
+	"properties": {
+		"code": {
+			"type": "string",
+			"pattern": "^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}$"
+		}
+	},
+	"required": [
+		"code"
+	],
+	"additionalProperties": false
+}

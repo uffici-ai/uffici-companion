@@ -54,6 +54,9 @@ type Options struct {
 	Key string
 	// InstanceID is this companion's persistent device id.
 	InstanceID string
+	// OnAgent hears the agent every accepted connect ticket names, with its
+	// current short name and organization (#3426); nil hears nothing.
+	OnAgent func(agentID, slug, organizationID string)
 	// Version is the companion's version, reported on every connection.
 	Version string
 	// Harness reports the attached harness's kind and version, read at each
@@ -192,6 +195,7 @@ func New(options Options) (*Host, error) {
 		filesIdle = DefaultFilesIdleTimeout
 	}
 	facts := newPlatformFacts(options.StateDir, logger)
+	facts.onAgent = options.OnAgent
 	return &Host{
 		facts:     facts,
 		filesHTTP: withHeaderTimeout(options.FilesHTTPClient, headerTimeout),

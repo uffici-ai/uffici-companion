@@ -172,6 +172,7 @@ type Double struct {
 	entriesBudgets []string
 	pairings       map[string]*pendingPairing
 	pairingSeq     int
+	previews       int
 	logsShipping   LogsShipping
 	logsTickets    map[string]bool
 	logsGate       chan struct{}
@@ -184,10 +185,12 @@ type Double struct {
 	files *transferState
 	// The platform facts (#3420): the organization the ticket answers name, the
 	// feature list, the reconcile tickets and the conversations' statuses.
-	organizationID   string
-	platformFeatures []string
-	reconcileTickets map[string]bool
-	statuses         map[string]string
+	organizationID string
+	// agentID and agentSlug are what a connect ticket names (#3426).
+	agentID, agentSlug string
+	platformFeatures   []string
+	reconcileTickets   map[string]bool
+	statuses           map[string]string
 	// harnessSettings is the block every later hello carries (#3433); nil
 	// carries none, as a gateway older than the field.
 	harnessSettings *protocol.HarnessSettings
@@ -352,6 +355,8 @@ func (d *Double) serve(w http.ResponseWriter, r *http.Request) {
 		d.mintLogs(w, r)
 	case r.Method == http.MethodPost && path == "/v1/logs":
 		d.pushLogs(w, r)
+	case r.Method == http.MethodPost && path == "/v1/pairings/preview":
+		d.previewPairing(w, r)
 	case r.Method == http.MethodPost && path == "/v1/pairings":
 		d.openPairing(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/pairings/"):
@@ -418,6 +423,7 @@ func (d *Double) mint(w http.ResponseWriter, r *http.Request, route string) {
 		d.connectTicket[token] = true
 		answer = protocol.ConnectTicketResponse{
 			Ticket: token, ExpiresAt: time.Now().Add(30 * time.Second).UTC(), OrganizationID: d.organizationID,
+			AgentID: d.agentID, AgentSlug: d.agentSlug,
 		}
 	} else {
 		var body protocol.ConversationTicketRequest
@@ -1148,4 +1154,11 @@ func (d *Double) LiveSessions() int {
 		}
 	}
 	return live
+}
+
+// NameAgent sets the agent every connect ticket names (#3426).
+func (d *Double) NameAgent(agentID, slug string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.agentID, d.agentSlug = agentID, slug
 }

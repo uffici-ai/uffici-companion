@@ -343,6 +343,53 @@ with, so restart it after pairing by hand (`uffici setup` restarts the service f
 companion's device identity, minted once and reused: keep the directory on persistent storage,
 or every restart looks like a new machine to Uffici.
 
+### Several agents on one machine
+
+One machine can run more than one agent, for example one on Codex and one on Claude. Run each
+agent's command from the portal on the same machine, as the same operating-system user. The
+program is shared; everything else is the agent's own:
+
+- Before anything is paired, `uffici setup` asks the agents host which agent the code is for.
+  The first agent on the machine uses `~/.uffici`; every other agent gets its own home under
+  `~/.uffici-profiles/<short name>/`, with its own key, wire token, plugin, harness instance,
+  workspace and service (`ai.uffici.companion.<short name>`). The other agents' homes, records
+  and services are left exactly as they were. Running an agent's command again on the same
+  machine repairs that agent's home and asks nothing. A folder a setup left behind before
+  pairing (the notice declined, a check failed) holds no key and is not a home: the next
+  run for that agent takes it again.
+- Each home records its agent in `agent.json` (the agent's id, short name and organization,
+  kept current while it runs). `uffici profiles` lists every home with its agent, its plugin,
+  its service and its key.
+- A second agent needs every plugin on the machine to confine its harness's commands, the
+  same agents host on every home, and the same organization. A plugin that runs inside its
+  harness confines nothing, so it never shares a user with another agent, a repair included. Agents of different
+  organizations belong under separate operating-system users; setup refuses before the code
+  is spent.
+- When the code's agent is already installed on another machine, setup asks before it moves
+  it here (`--take-over` answers yes for a script; with no terminal and no flag it stops).
+- Each harness is told the folders it must never read or write: every other agent's home and
+  workspace, the companion's program and service folder, `~/.ssh` and the folders each plugin
+  names for its harness's own credentials. A workspace belongs to the first home that serves
+  it; a second home pointed at it does not start. A home under `~/.uffici-profiles/` takes
+  `UFFICI_WORKSPACE` only when it lies inside that home, and over TCP needs its own port
+  (`--tcp 127.0.0.1:<port>` or `UFFICI_COMPANION_PORT`).
+
+With more than one home, the commands that act on one agent need to be told which:
+`uffici run`, `pair`, `sign-in` and `uninstall` take `--agent <short name or id>` and stop
+without it. `uffici doctor` and `uffici upgrade` cover every agent when none is named; an
+upgrade moves the one program and every home together, one service at a time, and refuses a
+version that cannot run several homes while the machine holds them. The installer asks the
+installed program the same question before it replaces it. `uffici downgrade` goes back on a
+machine with one agent only: with several it stops and changes nothing, because the program
+they share would go back for all of them. Only one `setup`, `upgrade` or `downgrade` runs at a
+time (a second waits up to two minutes, then stops). A key paired without a code from the
+portal (an administrator approving the companion's own code, or `uffici pair`) is held to the
+same rules before it is written: it goes only into its own agent's home, or a new home every
+rule above allows; otherwise it is discarded and the agent is paired again.
+
+The agents on one machine share its address, so they share the agents host's limits on
+requests made before a key is presented, such as pairing.
+
 ## Run it
 
 ### On a laptop or a server
@@ -780,8 +827,9 @@ fetched from anywhere must still be signed by Uffici's release workflow.
 
 ## Uninstall
 
-`uffici uninstall` removes one companion home from this machine: the one `--home`,
-`$UFFICI_HOME` or `~/.uffici` names, as every command resolves it. It first says what it
+`uffici uninstall` removes one companion home from this machine: the one `--agent`, `--home`,
+`$UFFICI_HOME` or `~/.uffici` names, as every command resolves it; the other agents' homes
+and services stay. It first says what it
 will remove and what it will leave, and asks you to type `uninstall` (`--yes` skips the
 question; with no terminal and no `--yes` it removes nothing). Then it:
 

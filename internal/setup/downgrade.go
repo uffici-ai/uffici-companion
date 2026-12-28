@@ -76,6 +76,9 @@ func Downgrade(ctx context.Context, opts DowngradeOptions, out io.Writer) int {
 	if record.IsPluginProcess() && !knowsPluginProcess(target) {
 		return refuse("this machine runs a plugin that is its own process, which uffici %s cannot run (it needs %s or newer) — nothing was changed", target, PluginProcessSince)
 	}
+	if refusal := MachineRefusal(target, opts.Homes); refusal != "" {
+		return refuse("%s", refusal)
+	}
 	// One train: the plugin goes back to the same release.
 	plugin := pluginState{target: target}
 	if record.Harness != "" {

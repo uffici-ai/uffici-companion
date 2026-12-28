@@ -61,9 +61,6 @@ func command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// ServiceLabel is the launchd label and the systemd unit name.
-const ServiceLabel = "ai.uffici.companion"
-
 // LogSettings are this machine's log-shipping switch and its floor for the
 // harness's own lines, written into the service so they hold across restarts.
 type LogSettings struct {
@@ -113,7 +110,7 @@ func LaunchdPlist(binary, gatewayURL, home string, logs LogSettings) string {
 		`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
 		`<plist version="1.0">`,
 		`<dict>`,
-		`  <key>Label</key><string>` + ServiceLabel + `</string>`,
+		`  <key>Label</key><string>` + ServiceName(home) + `</string>`,
 		`  <key>ProgramArguments</key><array><string>` + xmlEscape(binary) + `</string><string>run</string></array>`,
 		`  <key>EnvironmentVariables</key><dict>`,
 		`    <key>UFFICI_AGENTS_HOST</key><string>gateway</string>`,
@@ -161,10 +158,13 @@ type servicePlan struct {
 // planService decides the service file and the commands for goos. userHome is
 // the person's home directory, not the companion's; uid is launchd's domain.
 func planService(goos, userHome, binary, gatewayURL, companionHome, uid string, logs LogSettings) (servicePlan, error) {
+	// One service per home (#3426): the default home's keeps its name, a profile
+	// home's carries its folder.
+	label := ServiceName(companionHome)
 	switch goos {
 	case "linux":
 		return servicePlan{
-			path:    filepath.Join(userHome, ".config", "systemd", "user", ServiceLabel+".service"),
+			path:    filepath.Join(userHome, ".config", "systemd", "user", label+".service"),
 			content: SystemdUnit(binary, gatewayURL, companionHome, logs),
 			commands: [][]string{
 				// A user's systemd manager — and every user service with it — is stopped
@@ -175,24 +175,24 @@ func planService(goos, userHome, binary, gatewayURL, companionHome, uid string, 
 				// outside an active session, and setup goes on (LingerCommand's hint).
 				LingerCommand,
 				{"systemctl", "--user", "daemon-reload"},
-				{"systemctl", "--user", "enable", ServiceLabel + ".service"},
+				{"systemctl", "--user", "enable", label + ".service"},
 				// restart, never `enable --now`: `--now` starts a stopped unit and
 				// leaves a running one alone, and the companion reads its binary and
 				// its agent key once, at start — so an upgrade or a re-pair would not
 				// take until a reboot, and a re-paired machine would drop off when
 				// the old key's overlap ends (#2213). restart starts a stopped unit too.
-				{"systemctl", "--user", "restart", ServiceLabel + ".service"},
+				{"systemctl", "--user", "restart", label + ".service"},
 			},
 		}, nil
 	case "darwin":
-		path := filepath.Join(userHome, "Library", "LaunchAgents", ServiceLabel+".plist")
+		path := filepath.Join(userHome, "Library", "LaunchAgents", label+".plist")
 		return servicePlan{
 			path:    path,
 			content: LaunchdPlist(binary, gatewayURL, companionHome, logs),
 			commands: [][]string{
 				// bootout first so a re-run replaces the running agent rather than
 				// failing on "already loaded"; its failure on a first install is fine.
-				{"launchctl", "bootout", "gui/" + uid + "/" + ServiceLabel},
+				{"launchctl", "bootout", "gui/" + uid + "/" + label},
 				{"launchctl", "bootstrap", "gui/" + uid, path},
 			},
 		}, nil

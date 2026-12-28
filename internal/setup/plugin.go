@@ -18,6 +18,12 @@ const PluginRepoPrefix = "uffici-for-"
 // running one never moves its companion below it.
 const PluginProcessSince = "0.25.0"
 
+// ProfilesSince is the first companion release that knows several homes on one
+// machine (#3426 requirement 18): a machine with more than one home never moves
+// its program below it. The release this layout ships in; moved with the train
+// if that release slips.
+const ProfilesSince = "0.28.0"
+
 // NoticesFile is the third-party notices every version 2 asset carries at its
 // top, beside the manifest (#3254 requirement 2). Setup checks it is there and
 // not empty, and reads nothing more of it.

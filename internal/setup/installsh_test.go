@@ -1101,3 +1101,90 @@ func TestInstallScriptResolvesTheLatestWithoutTheAPI(t *testing.T) {
 		t.Fatalf("the anonymous API was asked %d times", apiHits.Load())
 	}
 }
+
+// installedUffici puts a program in prefix/bin as an earlier install left it.
+// knowsProfiles=false is a release from before several homes (#3426); refuse
+// makes its --check-install answer no, naming why, and it logs what it was asked.
+func installedUffici(t *testing.T, prefix string, knowsProfiles bool, refuse string) (log string) {
+	t.Helper()
+	log = filepath.Join(t.TempDir(), "asked")
+	script := "#!/bin/sh\n"
+	if knowsProfiles {
+		script += "if [ \"$1\" = profiles ] && [ \"$2\" = -h ]; then printf '  -check-install\\n' >&2; exit 0; fi\n"
+		script += "if [ \"$1\" = profiles ]; then printf '%s\\n' \"$*\" >>" + log + "; "
+		if refuse != "" {
+			script += "echo 'uffici: " + refuse + "' >&2; exit 2; fi\n"
+		} else {
+			script += "exit 0; fi\n"
+		}
+	}
+	script += "printf 'installed-uffici %s\\n' \"$*\"\n"
+	must(t, os.MkdirAll(filepath.Join(prefix, "bin"), 0o755))
+	must(t, os.WriteFile(filepath.Join(prefix, "bin", "uffici"), []byte(script), 0o755))
+	return log
+}
+
+// 🔴 #3426 requirement 28: the program is every agent's on the machine, so the
+// INSTALLED program is asked first, and its refusal leaves everything as it was.
+func TestInstallScriptAsksTheInstalledProgramBeforeReplacingIt(t *testing.T) {
+	var sawAuth bool
+	server := trainServer(t, "latest", fakeBinaryArchive(t), "", true, &sawAuth)
+	prefix := t.TempDir()
+	log := installedUffici(t, prefix, true, "another agent on this machine uses https://other.example")
+	out, err := runInstaller(t, server, prefix, "--yes", "--no-pair", "--gateway-url", "https://agents.example")
+	if err == nil {
+		t.Fatalf("the installer went on past the installed program's refusal:\n%s", out)
+	}
+	if !strings.Contains(out, "uffici-install: another agent on this machine uses https://other.example") {
+		t.Fatalf("the refusal was not said:\n%s", out)
+	}
+	asked, _ := os.ReadFile(log)
+	if !strings.Contains(string(asked), "profiles --check-install --gateway-url https://agents.example") {
+		t.Fatalf("the installed program was asked %q", asked)
+	}
+	body, _ := os.ReadFile(filepath.Join(prefix, "bin", "uffici"))
+	if !strings.Contains(string(body), "installed-uffici") {
+		t.Fatal("the installed program was replaced despite its refusal")
+	}
+
+	// It agrees: the new program goes in, and --take-over reaches setup.
+	installedUffici(t, prefix, true, "")
+	out, err = runInstaller(t, server, prefix, "--yes", "--no-pair", "--take-over", "--gateway-url", "https://agents.example")
+	if err != nil {
+		t.Fatalf("installer failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "fake-uffici setup --yes --no-pair --take-over") {
+		t.Fatalf("the new program was not installed and handed over to:\n%s", out)
+	}
+}
+
+// A program too old to know several homes has exactly one, and is replaced as before.
+func TestInstallScriptReplacesAProgramThatPredatesSeveralHomes(t *testing.T) {
+	var sawAuth bool
+	server := trainServer(t, "latest", fakeBinaryArchive(t), "", true, &sawAuth)
+	prefix := t.TempDir()
+	installedUffici(t, prefix, false, "")
+	out, err := runInstaller(t, server, prefix, "--yes", "--no-pair", "--gateway-url", "https://agents.example")
+	if err != nil {
+		t.Fatalf("installer failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "fake-uffici setup --yes --no-pair") {
+		t.Fatalf("the older program was not replaced:\n%s", out)
+	}
+}
+
+// With nothing in the default home, the gateway is the one another agent's home
+// on this machine recorded (#3426 requirement 28).
+func TestInstallScriptReadsTheGatewayFromAnotherAgentsHome(t *testing.T) {
+	var sawAuth bool
+	server := trainServer(t, "latest", fakeBinaryArchive(t), "", true, &sawAuth)
+	home := t.TempDir()
+	must(t, WriteRecord(filepath.Join(home, ProfilesDir, "leonardo"), Record{GatewayURL: server.URL}))
+	out, err := runInstallerEnv(t, nil, server, t.TempDir(), []string{"HOME=" + home, "UFFICI_GATEWAY_URL="}, "--yes", "--no-pair")
+	if err != nil {
+		t.Fatalf("installer failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "agents gateway: "+server.URL+" (recorded in setup.json)") {
+		t.Fatalf("the other home's gateway was not read:\n%s", out)
+	}
+}

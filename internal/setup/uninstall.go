@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -20,7 +21,7 @@ import (
 // 6): removed by name by `uffici uninstall`, never by reading them. Anything
 // else in the home is removed only when it is a directory marked for the home.
 var HomeOwnFiles = []string{
-	"agent-key", "wire-token", "wire.sock", "instance-id", RecordFile, PolicyFile, "state", "sigstore", created.Marker,
+	"agent-key", "wire-token", "wire.sock", "instance-id", AgentFile, RecordFile, PolicyFile, "state", "sigstore", created.Marker,
 }
 
 // homeOwnPattern matches a key file a write left behind half done.
@@ -104,7 +105,7 @@ func Uninstall(ctx context.Context, o UninstallOptions) error {
 	say("uffici uninstall removes the companion's home %s from this machine.", o.Home)
 	say("It will remove:")
 	if plan.unit != "" {
-		say("  the service %s (%s)", ServiceLabel, plan.unit)
+		say("  the service %s (%s)", ServiceName(o.Home), plan.unit)
 	}
 	for _, path := range append(append([]string{}, plan.removeDirs...), plan.removeOwn...) {
 		say("  %s", path)
@@ -147,7 +148,7 @@ func Uninstall(ctx context.Context, o UninstallOptions) error {
 		if err := os.Remove(plan.unit); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("removing the service %s: %w", plan.unit, err)
 		}
-		say("removed the service %s", ServiceLabel)
+		say("removed the service %s", ServiceName(o.Home))
 	}
 	if o.StopPlugin != nil {
 		o.StopPlugin()
@@ -155,7 +156,7 @@ func Uninstall(ctx context.Context, o UninstallOptions) error {
 	if o.DaemonRunning != nil && o.DaemonRunning() {
 		removedService := ""
 		if plan.unit != "" {
-			removedService = fmt.Sprintf(" The service %s was stopped and removed;", ServiceLabel)
+			removedService = fmt.Sprintf(" The service %s was stopped and removed;", ServiceName(o.Home))
 		}
 		say("A companion still serves %s after its service stopped:%s stop it, then run uffici uninstall again. No folder was removed.", o.Home, removedService)
 		return ErrUninstallRefused
@@ -187,6 +188,12 @@ func Uninstall(ctx context.Context, o UninstallOptions) error {
 	if plan.program != "" {
 		if err := os.Remove(plan.program); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			failed = append(failed, plan.program)
+		}
+	}
+	// The home leaves the machine's list once it is gone (#3426 requirement 29).
+	if _, err := os.Stat(o.Home); errors.Is(err, fs.ErrNotExist) && o.UserHome != "" {
+		if err := ForgetElsewhere(o.UserHome, o.Home); err != nil {
+			say("could not drop %s from %s", o.Home, filepath.Join(ProfilesRoot(o.UserHome), ElsewhereFile))
 		}
 	}
 	for _, path := range failed {
@@ -316,20 +323,21 @@ func serviceUnitFor(o UninstallOptions, home string) (string, [][]string, []stri
 	var path, names string
 	var cmds [][]string
 	var active []string
+	label := ServiceName(home)
 	switch o.GOOS {
 	case "linux":
-		path = filepath.Join(o.UserHome, ".config", "systemd", "user", ServiceLabel+".service")
+		path = filepath.Join(o.UserHome, ".config", "systemd", "user", label+".service")
 		names = `Environment="UFFICI_HOME=` + unitEscape(home) + `"`
 		cmds = [][]string{
-			{"systemctl", "--user", "disable", "--now", ServiceLabel + ".service"},
+			{"systemctl", "--user", "disable", "--now", label + ".service"},
 			{"systemctl", "--user", "daemon-reload"},
 		}
-		active = []string{"systemctl", "--user", "is-active", "--quiet", ServiceLabel + ".service"}
+		active = []string{"systemctl", "--user", "is-active", "--quiet", label + ".service"}
 	case "darwin":
-		path = filepath.Join(o.UserHome, "Library", "LaunchAgents", ServiceLabel+".plist")
+		path = filepath.Join(o.UserHome, "Library", "LaunchAgents", label+".plist")
 		names = `<key>UFFICI_HOME</key><string>` + xmlEscape(home) + `</string>`
-		cmds = [][]string{{"launchctl", "bootout", "gui/" + o.UID + "/" + ServiceLabel}}
-		active = []string{"launchctl", "print", "gui/" + o.UID + "/" + ServiceLabel}
+		cmds = [][]string{{"launchctl", "bootout", "gui/" + o.UID + "/" + label}}
+		active = []string{"launchctl", "print", "gui/" + o.UID + "/" + label}
 	default:
 		return "", nil, nil
 	}
@@ -375,7 +383,19 @@ func otherHomes(userHome, home string) []string {
 			}
 		}
 	}
+	// Every home the machine's list names (#3426 requirement 11): a home set up
+	// elsewhere, or found through a service unit, keeps the program too.
+	if listed, err := ListHomes(HomeSources{UserHome: userHome, GOOS: runtime.GOOS}); err == nil {
+		for _, h := range listed {
+			candidates = append(candidates, h.Path)
+		}
+	}
+	seen := map[string]bool{}
 	for _, candidate := range candidates {
+		if seen[resolvedOrClean(candidate)] {
+			continue
+		}
+		seen[resolvedOrClean(candidate)] = true
 		info, err := os.Lstat(candidate)
 		if err != nil || !info.IsDir() || resolvedOrClean(candidate) == self {
 			continue

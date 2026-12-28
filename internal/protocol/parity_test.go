@@ -210,6 +210,8 @@ func TestEveryStructMatchesItsSchema(t *testing.T) {
 		"logs-ticket-request":          LogsTicketRequest{},
 		"logs-ticket-response":         LogsTicketResponse{},
 		"pairing-poll-response":        PairingPollResponse{},
+		"pairing-preview-request":      PairingPreviewRequest{},
+		"pairing-preview-response":     PairingPreviewResponse{},
 		"pairing-request":              PairingRequest{},
 		"pairing-response":             PairingResponse{},
 		"post-request":                 PostRequest{},

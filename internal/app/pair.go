@@ -18,7 +18,7 @@ import (
 
 // pairer is what `uffici pair` asks of the agents host.
 type pairer interface {
-	Open(ctx context.Context, harness protocol.HarnessFacts, version, publicKey, code string) (protocol.PairingResponse, error)
+	Open(ctx context.Context, harness protocol.HarnessFacts, version, publicKey, code string, sealBinding int) (protocol.PairingResponse, error)
 	Poll(ctx context.Context, pairingID, pollToken string) (protocol.PairingPollResponse, error)
 }
 
@@ -47,6 +47,16 @@ type PairOptions struct {
 	// asked: the admin who asked for the command chose the agent. Secret-class:
 	// never printed, never logged. Empty is the typed-code path.
 	Code string
+	// OrganizationID is the organization a preview named for Code (#3426). With
+	// it the pairing asks for the second seal binding: the key opens only for
+	// that organization, and a paired answer naming another one — or none — is
+	// refused before anything is written. Empty pairs as before (an older
+	// platform, or the typed-code path).
+	OrganizationID string
+	// Accept decides, with the opened key held in memory, whether it may be
+	// written into this home (#3426 requirement 14): a refusal discards the key
+	// and is said as it is. Nil accepts every agent.
+	Accept func(agentID, agentSlug, organizationID string) error
 }
 
 // codeLifetime bounds how long a portal-issued code is worth retrying: the
@@ -128,11 +138,15 @@ func Pair(ctx context.Context, config Config, out io.Writer, options PairOptions
 		say("")
 		say("  Pairing this machine with the code from the portal…")
 		var exit int
-		if opened, exit = openWithCode(ctx, agentsHost, harness, config.Version, pairing.PublicKey(key), options.Code, now, sleep, say); exit != ExitOK {
+		sealBinding := 0
+		if options.OrganizationID != "" {
+			sealBinding = 2
+		}
+		if opened, exit = openWithCode(ctx, agentsHost, harness, config.Version, pairing.PublicKey(key), options.Code, sealBinding, now, sleep, say); exit != ExitOK {
 			return exit
 		}
 	} else {
-		opened, err = agentsHost.Open(ctx, harness, config.Version, pairing.PublicKey(key), "")
+		opened, err = agentsHost.Open(ctx, harness, config.Version, pairing.PublicKey(key), "", 0)
 		if err != nil {
 			say("uffici pair: %s", instructionOf(err))
 			return ExitMiss
@@ -187,8 +201,17 @@ func Pair(ctx context.Context, config Config, out io.Writer, options PairOptions
 			}
 			continue
 		}
+		// 🔴 #3426: a pairing that asked for the organization's binding accepts no
+		// answer for another organization, nor one that left it out — opening it
+		// with the preview's organization would fail anyway, but say why.
+		if options.OrganizationID != "" && answer.OrganizationID != options.OrganizationID {
+			say("")
+			say("uffici pair: the key that arrived is not for the organization this command was for — nothing was written. Get a new command from the agent's page in the portal.")
+			return ExitMiss
+		}
 		binding := pairing.Binding{
 			PairingID: opened.PairingID, AgentID: answer.AgentID, OrgSlug: answer.OrgSlug, AgentSlug: answer.AgentSlug,
+			OrganizationID: options.OrganizationID,
 		}
 		agentKey, err := pairing.Open(pairing.Sealed(*answer.Sealed), key, binding)
 		// The last four shown are the opened key's own, never the delivery's word for them.
@@ -204,6 +227,13 @@ func Pair(ctx context.Context, config Config, out io.Writer, options PairOptions
 		if !options.AssumeYes && !withCode && !confirm(options, out, "  Install it on this machine? Only say yes if that is the agent you meant to pair. [y/N] ") {
 			say("  Not installed. Nothing was written; ask an administrator to revoke that key if you did not expect it.")
 			return ExitMiss
+		}
+		if options.Accept != nil {
+			if err := options.Accept(answer.AgentID, answer.AgentSlug, answer.OrganizationID); err != nil {
+				say("")
+				say("uffici pair: %v", err)
+				return ExitConfig
+			}
 		}
 		if err := WriteAgentKey(config.Home, agentKey); err != nil {
 			say("")
@@ -223,13 +253,13 @@ func Pair(ctx context.Context, config Config, out io.Writer, options PairOptions
 // once with the one instruction that helps; a platform that cannot answer is
 // retried on a doubling delay until the code could no longer be alive.
 func openWithCode(
-	ctx context.Context, agentsHost pairer, harness protocol.HarnessFacts, version, publicKey, code string,
+	ctx context.Context, agentsHost pairer, harness protocol.HarnessFacts, version, publicKey, code string, sealBinding int,
 	now func() time.Time, sleep func(context.Context, time.Duration) error, say func(string, ...any),
 ) (protocol.PairingResponse, int) {
 	deadline := now().Add(codeLifetime)
 	delay := gateway.BackoffFloor
 	for {
-		opened, err := agentsHost.Open(ctx, harness, version, publicKey, code)
+		opened, err := agentsHost.Open(ctx, harness, version, publicKey, code, sealBinding)
 		if err == nil {
 			return opened, ExitOK
 		}
