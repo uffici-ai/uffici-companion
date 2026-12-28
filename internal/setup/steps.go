@@ -51,6 +51,10 @@ const (
 	EnvPluginData    = "UFFICI_PLUGIN_DATA"
 	EnvInstanceHome  = "UFFICI_INSTANCE_HOME"
 	EnvLocalDisplay  = "UFFICI_LOCAL_DISPLAY"
+	// EnvPluginOptions carries the machine's plugin options, comma-separated, to
+	// every step that runs in the plugin's homes: words the plugin defines and
+	// the companion only records and passes on (see PluginOptions).
+	EnvPluginOptions = "UFFICI_PLUGIN_OPTIONS"
 )
 
 // StepFacts is what a step's environment is built from — never the
@@ -70,6 +74,8 @@ type StepFacts struct {
 	RunEnv map[string]string
 	// TempHome is the empty HOME of the preflight and the probe.
 	TempHome string
+	// PluginOptions are the recorded plugin options, normalized; empty passes none.
+	PluginOptions string
 }
 
 // StepPath is the search path of every manifest-run step (#3254 requirement
@@ -124,6 +130,9 @@ func StepEnv(kind StepKind, f StepFacts) []string {
 	env = append(env, EnvPluginData+"="+f.DataDir, EnvInstanceHome+"="+f.InstanceHome)
 	if kind == StepRun {
 		env = append(env, EnvWireSocket+"="+f.WireSocket, EnvWireTokenFile+"="+f.WireTokenFile, EnvSocketDir+"="+f.SocketDir)
+	}
+	if f.PluginOptions != "" {
+		env = append(env, EnvPluginOptions+"="+f.PluginOptions)
 	}
 	if kind == StepSignIn && localDisplay(f.GOOS, f.Env) {
 		env = append(env, EnvLocalDisplay+"=1")

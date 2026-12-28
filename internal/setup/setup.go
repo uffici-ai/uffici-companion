@@ -70,6 +70,10 @@ type Options struct {
 	// into the service. The caller resolves them: a flag, else what the last
 	// setup recorded, else on and warn.
 	Logs LogSettings
+	// PluginOptions are the plugin options this machine's plugin steps receive,
+	// normalized. The caller resolves them: a flag, else what the last setup
+	// recorded.
+	PluginOptions string
 	// Agent is what this home's agent.json will say once the key is installed
 	// (#3426); nil writes none (no preview named the agent).
 	Agent *AgentIdentity
@@ -222,6 +226,7 @@ func Run(ctx context.Context, opts Options, out io.Writer) int {
 	record := Record{
 		Harness: opts.Harness, GatewayURL: opts.GatewayURL, Service: !opts.NoService,
 		LogShipping: opts.Logs.shipping(), HarnessLogLevel: opts.Logs.harnessLevel(),
+		PluginOptions: opts.PluginOptions,
 	}
 	if opts.Harness != "" {
 		// The plugin the harness runs until it restarts, read BEFORE the install

@@ -516,6 +516,10 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 	noRestart := flags.Bool("no-restart-harness", false, "never restart the harness; say how to instead")
 	plugin := flags.String("plugin", "", "the plugin to install, a program of its own the companion starts and supervises: its release is uffici's plugin repository of that name; needs --harness")
 	pluginDir := flags.String("plugin-dir", "", "a development build only: set the plugin up from this unpacked folder, with no download and no signature")
+	// Words the plugin defines and the companion only records and passes on to
+	// the plugin's steps; `none` clears them. Not in the help.
+	pluginOption := flags.String("plugin-option", "", "")
+	flags.Usage = func() { printDocumentedFlags(flags, stderr) }
 	if err := flags.Parse(args); err != nil {
 		return setup.ExitConfig
 	}
@@ -530,6 +534,16 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 	if !oneOf(*logShipping, "", "on", "off") {
 		_, _ = fmt.Fprintf(stderr, "uffici setup: --log-shipping is %q; use on or off\n", *logShipping)
 		return setup.ExitConfig
+	}
+	optionGiven := flagSet(flags, "plugin-option")
+	givenOptions := ""
+	if optionGiven {
+		parsed, err := setup.ParsePluginOptions(*pluginOption)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "uffici setup: %v\n", err)
+			return setup.ExitConfig
+		}
+		givenOptions = parsed
 	}
 	if !oneOf(*harnessLogLevel, "", "debug", "info", "warn", "error") {
 		_, _ = fmt.Fprintf(stderr, "uffici setup: --harness-log-level is %q; use debug, info, warn or error\n", *harnessLogLevel)
@@ -697,9 +711,15 @@ func setupCommand(args []string, stdout, stderr io.Writer) int {
 		logs.Shipping = setup.NonEmpty(logs.Shipping, previous.LogShipping)
 		logs.HarnessLevel = setup.NonEmpty(logs.HarnessLevel, previous.HarnessLogLevel)
 	}
+	pluginOptions, err := setup.RerunPluginOptions(resolved.Home, optionGiven, givenOptions, *plugin != "")
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "uffici setup: %v\n", err)
+		return setup.ExitConfig
+	}
 	defaultHome := filepath.Join(userHome, ".uffici")
 	return setup.Run(ctx, setup.Options{
 		Logs:            logs,
+		PluginOptions:   pluginOptions,
 		Agent:           agentIdentity,
 		RequireConfined: requireConfined,
 		Plugin:          *plugin,
@@ -1347,4 +1367,28 @@ func profilesCommand(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stdout, line)
 	}
 	return setup.ExitOK
+}
+
+// flagSet reports whether the command line named the flag.
+func flagSet(flags *flag.FlagSet, name string) bool {
+	set := false
+	flags.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
+}
+
+// printDocumentedFlags is a command's help without the flags it keeps out of
+// it: a flag with no usage text is for the program itself or for testing.
+func printDocumentedFlags(flags *flag.FlagSet, out io.Writer) {
+	shown := flag.NewFlagSet(flags.Name(), flag.ContinueOnError)
+	shown.SetOutput(out)
+	flags.VisitAll(func(f *flag.Flag) {
+		if f.Usage != "" {
+			shown.Var(f.Value, f.Name, f.Usage)
+			// Var takes the PARSED value as the default; a given --pairing-code would
+			// print. Each flag keeps its own default.
+			shown.Lookup(f.Name).DefValue = f.DefValue
+		}
+	})
+	_, _ = fmt.Fprintf(out, "Usage of %s:\n", flags.Name())
+	shown.PrintDefaults()
 }

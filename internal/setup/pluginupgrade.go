@@ -260,7 +260,7 @@ func upgradePluginStep(ctx context.Context, opts UpgradeOptions, record Record, 
 	if versionDir == record.PreviousPluginPath {
 		return record, false, fmt.Errorf("plugin %s is the previous one this machine keeps to roll back to; pin another version", signedVersion)
 	}
-	if err := installPluginVersion(ctx, staged, Options{Env: opts.Env, GOOS: opts.GOOS}, out); err != nil {
+	if err := installPluginVersion(ctx, staged, Options{Env: opts.Env, GOOS: opts.GOOS, PluginOptions: record.PluginOptions}, out); err != nil {
 		return record, false, err
 	}
 	vars := staged.vars(versionDir)

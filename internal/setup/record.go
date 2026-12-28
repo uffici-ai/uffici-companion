@@ -38,6 +38,9 @@ type Record struct {
 	// service was written with them — what a re-run without the flags keeps.
 	LogShipping     string `json:"logShipping,omitempty"`
 	HarnessLogLevel string `json:"harnessLogLevel,omitempty"`
+	// PluginOptions are the plugin options the last setup was given, normalized
+	// (ParsePluginOptions): what a re-run, an upgrade and a downgrade keep.
+	PluginOptions string `json:"pluginOptions,omitempty"`
 	// Workspace is the workspace the plugin's manifest named, resolved inside
 	// HarnessHome (#2673): the daemon's default when UFFICI_WORKSPACE is unset.
 	// Empty when the manifest names none.

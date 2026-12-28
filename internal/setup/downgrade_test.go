@@ -53,6 +53,9 @@ func TestDowngradeGoesOneReleaseBackAndUpgradeComesForward(t *testing.T) {
 	u := trainRig(t)
 	installEnv := filepath.Join(u.homes().DataDir, "install.env")
 	must(t, os.Remove(installEnv))
+	kept := u.record()
+	kept.PluginOptions = "claude-plan"
+	must(t, WriteRecord(u.home, kept))
 	expected := ""
 	u.up.ExpectRunning = func(v string) { expected = v }
 	if code := u.downgrade(true); code != ExitOK {
@@ -73,6 +76,11 @@ func TestDowngradeGoesOneReleaseBackAndUpgradeComesForward(t *testing.T) {
 	}
 	if _, err := os.Stat(installEnv); err != nil {
 		t.Errorf("the kept folder's install steps did not run: %v", err)
+	} else if got := readEnv(t, installEnv)[EnvPluginOptions]; got != "claude-plan" {
+		t.Errorf("the kept folder's install steps got %s=%q", EnvPluginOptions, got)
+	}
+	if got := u.record().PluginOptions; got != "claude-plan" {
+		t.Errorf("the downgrade dropped the plugin options: %q", got)
 	}
 	if u.binaryNow() != "binary 1.0.0" {
 		t.Errorf("binary %q", u.binaryNow())

@@ -319,7 +319,7 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 	}
 	setupOpts := Options{
 		Harness: record.Harness, HarnessHome: record.HarnessHome, GatewayURL: gateway,
-		PluginVersion: plugin.target, DryRun: opts.DryRun,
+		PluginVersion: plugin.target, DryRun: opts.DryRun, PluginOptions: record.PluginOptions,
 		// 🔴 The machine's log settings as the last setup wrote them: an upgrade
 		// rewrites the unit, and must not quietly turn shipping back on.
 		Logs: LogSettings{Shipping: record.LogShipping, HarnessLevel: record.HarnessLogLevel},
