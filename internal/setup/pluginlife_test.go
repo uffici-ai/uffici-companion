@@ -72,6 +72,28 @@ func TestPluginDoctorReportsTheInstalledPluginWithoutItsArgv(t *testing.T) {
 	}
 }
 
+// 🔴 A machine set up with plugin options may sign in another way than the plugin's
+// default: the doctor names the command and leaves the default's notice out, so it never
+// contradicts the plugin check that follows.
+func TestPluginDoctorLeavesTheSignInNoticeOutOnAMachineWithPluginOptions(t *testing.T) {
+	r := newPluginRig(t)
+	terminal, _ := pipeTerminal(t)
+	r.opts.SignInTerminal = terminal
+	r.opts.PluginOptions = "claude-plan"
+	if code := r.run(); code != ExitOK {
+		t.Fatalf("setup exited %d\n%s", code, r.out)
+	}
+	lines, _, _ := doctorLines(t, r, true)
+	if !hasLine(lines, "sign-in: uffici sign-in") {
+		t.Fatalf("no sign-in line in %v", lines)
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "Sign in to the example harness now.") {
+			t.Errorf("the default's notice was printed on a machine with plugin options: %q", line)
+		}
+	}
+}
+
 func TestPluginDoctorFailures(t *testing.T) {
 	t.Run("a local folder read by a release build", func(t *testing.T) {
 		r := installedRig(t)

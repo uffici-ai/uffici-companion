@@ -244,7 +244,10 @@ func PluginDoctor(ctx context.Context, o PluginDoctorOptions) bool {
 	o.Say("notices", filepath.Join(record.PluginPath, NoticesFile))
 	if record.SignInStep != nil {
 		line := signInCommand(o.Home, o.DefaultHome)
-		if m.SignInNotice != "" {
+		// The notice describes the plugin's default sign-in. A machine set up with plugin
+		// options may sign in another way, which the plugin's own check reports below, so the
+		// notice is left out there rather than contradict it.
+		if m.SignInNotice != "" && record.PluginOptions == "" {
 			if text, err := readAssetText(record.PluginPath, m.SignInNotice); err == nil {
 				line += " — " + strings.TrimSpace(text)
 			}
