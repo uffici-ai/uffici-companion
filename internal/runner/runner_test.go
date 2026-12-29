@@ -237,6 +237,23 @@ func TestAnUnmetExpectationIsReportedWithItsStep(t *testing.T) {
 	}
 }
 
+// A missed ack says what the request was acked with instead, so a failed run in CI
+// tells a fresh session from a refusal without its logs.
+func TestAMissedAckNamesTheAckThatCameInstead(t *testing.T) {
+	steps := []fixture.Step{
+		{Step: "ring", Conversation: "invoices", Reason: "mentioned", CauseEntry: "e2", ThroughCursor: "c0002"},
+		{Step: "expectAck", Outcome: "accepted", Session: "resumed", WithinMs: 300},
+	}
+	r := newRig(t, script(steps, fixture.Assertions{}), &autoPlugin{session: requests.SessionFresh, answer: "done"})
+	result, err := r.runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(result.Unmet) != 1 || !strings.Contains(result.Unmet[0], "acked accepted/fresh") {
+		t.Fatalf("the miss does not name the ack that came: %v", result.Unmet)
+	}
+}
+
 // The terminal tally is a second, independent check: the steps can all pass
 // while the run did more than the script intended.
 func TestTheTerminalTallyCatchesAnUnexpectedCount(t *testing.T) {
