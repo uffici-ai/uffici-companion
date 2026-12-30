@@ -23,6 +23,11 @@ type TransferHost interface {
 	// rung for, and false for any other. Nothing is sent.
 	ConversationOf(requestID string) (string, bool)
 
+	// WorkspaceOf returns the conversation whose working folder a request this
+	// companion was rung for works in: its tree's shared workspace when the ring
+	// named one (a sub-conversation), else its own conversation. Nothing is sent.
+	WorkspaceOf(requestID string) (string, bool)
+
 	// GrantTransfer asks the platform for a grant on a request this companion was
 	// rung for. A request never rung is ErrUnknownRequest, before anything is
 	// sent. 🔴 Sent at most once: a grant records a call on the request's ledger.

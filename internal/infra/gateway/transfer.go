@@ -21,6 +21,12 @@ func (h *Host) ConversationOf(requestID string) (string, bool) {
 	return h.conversationOf(requestID)
 }
 
+// WorkspaceOf returns the conversation whose working folder a rung request
+// works in: its tree's shared workspace when the ring named one, else its own.
+func (h *Host) WorkspaceOf(requestID string) (string, bool) {
+	return h.workspaceOf(requestID)
+}
+
 // GrantTransfer asks for a transfer grant on a request this companion was rung
 // for (#2673), under that request's conversation ticket.
 //

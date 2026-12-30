@@ -126,6 +126,12 @@ func (h *Host) ConversationOf(requestID string) (string, bool) {
 	return conversationID, ok
 }
 
+// WorkspaceOf is the fixture's working folder of a rung request: its own
+// conversation's — the fixture scripts no trees.
+func (h *Host) WorkspaceOf(requestID string) (string, bool) {
+	return h.ConversationOf(requestID)
+}
+
 // GrantTransfer mints a grant for a request a ring delivered: a download of one
 // of the conversation's scripted attachments, or an upload of the size and
 // CRC32C asked. A request never rung is refused before anything is recorded.

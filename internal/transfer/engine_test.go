@@ -75,6 +75,10 @@ func (h *fakeHost) ConversationOf(requestID string) (string, bool) {
 	return testConversation, requestID == testRequest
 }
 
+func (h *fakeHost) WorkspaceOf(requestID string) (string, bool) {
+	return h.ConversationOf(requestID)
+}
+
 func (h *fakeHost) GrantTransfer(_ context.Context, requestID string, ask contracts.TransferAsk) (contracts.TransferGrant, error) {
 	if requestID != testRequest {
 		return contracts.TransferGrant{}, contracts.ErrUnknownRequest

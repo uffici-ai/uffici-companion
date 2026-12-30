@@ -89,6 +89,10 @@ type Ring struct {
 	// ResetSession says start fresh (#2356): use no state from before this ring
 	// for this conversation — the first ring of a card's lane pass.
 	ResetSession bool `json:"resetSession"`
+	// WorkspaceConversationID names the conversation whose working folder this one
+	// shares on the machine: set only on a sub-conversation, naming its tree's
+	// workspace. Empty: the conversation's own folder.
+	WorkspaceConversationID string `json:"workspaceConversationId,omitempty"`
 }
 
 // RingCause is the entry that caused the request, and who wrote it — by

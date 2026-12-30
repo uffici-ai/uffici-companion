@@ -35,7 +35,13 @@ func (e *Engine) scopeOf(requestID string) (string, scope, error) {
 	if !e.folders() {
 		return conversationID, scope{}, nil
 	}
-	dir, err := e.ensureFolder(conversationID)
+	// A sub-conversation works in its tree's folder (the platform's word on the
+	// ring, never the plugin's): the folder is named by the workspace's id.
+	workspaceID, known := e.host.WorkspaceOf(requestID)
+	if !known {
+		return "", scope{}, contracts.ErrUnknownRequest
+	}
+	dir, err := e.ensureFolder(workspaceID)
 	if err != nil {
 		return "", scope{}, err
 	}
@@ -111,7 +117,8 @@ type folderResult struct {
 }
 
 // serveFolder is `files.folder`: `{requestId}` → `{path}`, the absolute folder
-// of the request's conversation, created — so a plugin never builds it by hand.
+// the request works in — its conversation's, or its tree's shared folder when
+// the ring named one — created — so a plugin never builds it by hand.
 // 🔴 Answered `unknown_op` to a plugin that did not ask for folders.
 func (e *Engine) serveFolder(_ context.Context, payload json.RawMessage) (json.RawMessage, error) {
 	if !e.folders() {
@@ -121,11 +128,11 @@ func (e *Engine) serveFolder(_ context.Context, payload json.RawMessage) (json.R
 	if err := decode(wire.OpFilesFolder, payload, &request); err != nil {
 		return nil, err
 	}
-	conversationID, known := e.host.ConversationOf(request.RequestID)
+	workspaceID, known := e.host.WorkspaceOf(request.RequestID)
 	if !known {
 		return nil, callFailure(contracts.ErrUnknownRequest)
 	}
-	dir, err := e.ensureFolder(conversationID)
+	dir, err := e.ensureFolder(workspaceID)
 	if err != nil {
 		return nil, callFailure(err)
 	}

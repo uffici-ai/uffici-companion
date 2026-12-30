@@ -170,7 +170,7 @@ func (d *doorbell) dispatch(ctx context.Context, finished chan<- struct{}) {
 func (d *doorbell) handle(frame any) {
 	switch value := frame.(type) {
 	case protocol.Ring:
-		d.host.remember(value.RequestID, value.ConversationID)
+		d.host.remember(value.RequestID, value.ConversationID, value.WorkspaceConversationID)
 		d.handlers.OnRing(toRing(value))
 	case protocol.Cancel:
 		d.handlers.OnCancel(value.RequestID, contracts.CancelReason(value.Reason))

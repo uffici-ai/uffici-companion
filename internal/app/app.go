@@ -1310,8 +1310,22 @@ func reconcileHandlers(host contracts.AgentsHost, files *transfer.Engine, manage
 	}
 	return (&reconcile.Handler{
 		Host: host, Folders: files, NotOwn: reconcile.IsNotOwn(transfer.ErrNotOwnFolder),
-		Open: manager.OpenFor, Logger: logger.With("component", "reconcile"),
+		Open: openInWorkspace(host, manager), Logger: logger.With("component", "reconcile"),
 	}).Handlers()
+}
+
+// openInWorkspace answers whether a conversation's folder is in use: a request
+// of its own, or of a task working in it (#3952, panel point 9).
+func openInWorkspace(host contracts.AgentsHost, manager *requests.Manager) func(string) bool {
+	workspaces, _ := host.(interface {
+		WorkspaceOf(requestID string) (string, bool)
+	})
+	return func(conversationID string) bool {
+		if workspaces == nil {
+			return manager.OpenFor(conversationID)
+		}
+		return manager.OpenInWorkspace(conversationID, workspaces.WorkspaceOf)
+	}
 }
 
 // callHandlers merges the call-op tables: the agent's memory (#2385) is four ops

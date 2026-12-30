@@ -184,11 +184,19 @@ func (r *rig) connected(t *testing.T) {
 
 func (r *rig) ring(t *testing.T) contracts.Ring {
 	t.Helper()
+	return r.ringIn(t, "")
+}
+
+// ringIn rings the request with the tree's working folder the platform names
+// (#3952) — empty for a conversation's own.
+func (r *rig) ringIn(t *testing.T, workspaceID string) contracts.Ring {
+	t.Helper()
 	r.connected(t)
 	if err := r.double.Ring(protocol.Ring{
 		RingID: ringID, RequestID: requestID, ConversationID: conversationID, Reason: "mention",
 		Cause:    protocol.RingCause{EntryID: "1042", Author: protocol.RingAuthor{Type: "external", ID: "c-1"}},
 		Deadline: time.Now().Add(5 * time.Minute).UTC(), Since: "1040", Through: "1042",
+		WorkspaceConversationID: workspaceID,
 	}); err != nil {
 		t.Fatalf("Ring: %v", err)
 	}

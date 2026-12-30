@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -29,11 +30,20 @@ const (
 type folderHost struct {
 	*fakeHost
 	conversations map[string]string
+	// workspaces is what a ring named as the tree's shared folder (#3952).
+	workspaces map[string]string
 }
 
 func (h *folderHost) ConversationOf(requestID string) (string, bool) {
 	id, ok := h.conversations[requestID]
 	return id, ok
+}
+
+func (h *folderHost) WorkspaceOf(requestID string) (string, bool) {
+	if id, ok := h.workspaces[requestID]; ok {
+		return id, true
+	}
+	return h.ConversationOf(requestID)
 }
 
 func (h *folderHost) GrantTransfer(ctx context.Context, _ string, ask contracts.TransferAsk) (contracts.TransferGrant, error) {
@@ -254,6 +264,34 @@ func TestFilesFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(plainWS.Root(), FilesDir, "r.pdf")); err != nil {
 		t.Fatalf("without folders a Files download lands in the shared files/: %v", err)
+	}
+}
+
+// 🔴 #3952: a sub-conversation works in its tree's folder, the one the ring
+// named — never a folder of its own, and never by the plugin's word.
+func TestASubConversationWorksInItsTreesFolder(t *testing.T) {
+	engine, ws, host := newFolderEngine(t, true, twoConversations())
+	host.workspaces = map[string]string{requestB: conversationA}
+	shared := filepath.Join(ws.Root(), "conversations", conversationA)
+	got, failure := callFolder(t, engine, requestB)
+	if failure != nil || got["path"] != shared {
+		t.Fatalf("the child's files.folder answered %v %+v, want %s", got, failure, shared)
+	}
+	if _, err := engine.Download(context.Background(), requestB, DownloadTarget{Path: "r.pdf"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(shared, "files", "r.pdf")); err != nil {
+		t.Fatalf("the child's download is not in the tree's folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws.Root(), "conversations", conversationB)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the child got a folder of its own: %v", err)
+	}
+	// The folder follows its owner: removing the child's removes nothing shared.
+	if err := engine.RemoveConversationFolder(conversationB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(shared, "files", "r.pdf")); err != nil {
+		t.Fatalf("the child's removal took the tree's folder: %v", err)
 	}
 }
 

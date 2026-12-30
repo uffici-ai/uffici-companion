@@ -119,7 +119,7 @@ type Host struct {
 	open      bool
 	conn      *websocket.Conn
 	writeMu   sync.Mutex
-	requests  map[string]string
+	requests  map[string]rungRequest
 	requestAt []string
 	// acked remembers the ring ids the read loop already acked, so the
 	// companion's on-receipt Ack of the same ring sends nothing twice.
@@ -217,7 +217,7 @@ func New(options Options) (*Host, error) {
 		log:       logger,
 		sleep:     sleep,
 		backoff:   newBackoff(),
-		requests:  map[string]string{},
+		requests:  map[string]rungRequest{},
 		acked:     map[string]struct{}{},
 	}, nil
 }
@@ -309,7 +309,18 @@ func (h *Host) forgetConversation(conversationID string) {
 	h.api.forget(conversationID)
 }
 
-func (h *Host) remember(requestID, conversationID string) {
+// rungRequest is what the host keeps of one ring: its conversation, and the
+// conversation whose working folder it shares (itself unless the ring named its
+// tree's workspace).
+type rungRequest struct {
+	conversationID string
+	workspaceID    string
+}
+
+func (h *Host) remember(requestID, conversationID, workspaceID string) {
+	if workspaceID == "" {
+		workspaceID = conversationID
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, known := h.requests[requestID]; !known {
@@ -319,7 +330,7 @@ func (h *Host) remember(requestID, conversationID string) {
 			h.requestAt = h.requestAt[1:]
 		}
 	}
-	h.requests[requestID] = conversationID
+	h.requests[requestID] = rungRequest{conversationID: conversationID, workspaceID: workspaceID}
 }
 
 // KnowsRequest reports whether a ring for this request has reached the host —
@@ -333,8 +344,15 @@ func (h *Host) KnowsRequest(requestID string) bool {
 func (h *Host) conversationOf(requestID string) (string, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	conversationID, ok := h.requests[requestID]
-	return conversationID, ok
+	rung, ok := h.requests[requestID]
+	return rung.conversationID, ok
+}
+
+func (h *Host) workspaceOf(requestID string) (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	rung, ok := h.requests[requestID]
+	return rung.workspaceID, ok
 }
 
 // Ack tells the platform this companion has the ring — on RECEIPT. The read
