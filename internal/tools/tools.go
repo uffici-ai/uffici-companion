@@ -139,6 +139,8 @@ func (h *Handler) List(ctx context.Context, payload json.RawMessage) (json.RawMe
 	}
 	tools, err := h.Host.ListTools(ctx, request.ConversationID)
 	if err != nil {
+		h.log().Warn("the tool list could not be read", slog.String("event", "tools.list_failed"),
+			slog.String("upstream", classOf(err)))
 		return nil, upstreamFailure(err)
 	}
 	result := listResult{Tools: make([]listedTool, 0, len(tools))}
@@ -153,6 +155,17 @@ func (h *Handler) List(ctx context.Context, payload json.RawMessage) (json.RawMe
 	}
 	encoded, err := bounded(wire.OpToolsList, result)
 	if err != nil {
+		// 🔴 Never silent (#4023): a list the plugin cannot take leaves the agent with
+		// no platform tools at all, so the line says why — its size against the call
+		// bound, or that it failed the op's schema.
+		size, limit := encodedSize(result), wire.MaxCallPayloadBytes-resultSlack
+		if size > limit {
+			h.log().Warn("the tool list was too large to hand over", slog.String("event", "tools.list_too_large"),
+				slog.Int("tools", len(result.Tools)), slog.Int("bytes", size), slog.Int("limit", limit))
+		} else {
+			h.log().Warn("the tool list could not be handed over", slog.String("event", "tools.list_invalid"),
+				slog.Int("tools", len(result.Tools)), slog.Int("bytes", size))
+		}
 		return nil, err
 	}
 	h.remember(request.ConversationID, encoded, len(result.Tools))
@@ -292,6 +305,15 @@ func bounded(op string, result any) (json.RawMessage, error) {
 		return nil, &surface.CallFailure{Class: wire.ClassUpstreamFailed, Instruction: UnreadableInstruction}
 	}
 	return encoded, nil
+}
+
+// encodedSize is a result's encoded size in bytes, or -1 when it cannot be encoded.
+func encodedSize(result any) int {
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return -1
+	}
+	return len(encoded)
 }
 
 func (h *Handler) cached(conversationID string) (json.RawMessage, bool) {
