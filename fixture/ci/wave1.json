@@ -125,6 +125,13 @@
             "text": "You are an AI agent, not a human.\nNever present yourself as a human.\nThis conversation is in the organization's portal, where you are shown as an AI agent.\nYou are Smith (@smith). Answer in English unless the person writes in another language."
           },
           {
+            "name": "Smith's Brain",
+            "scope": "brain",
+            "depth": 0,
+            "tokens": 40,
+            "text": "These are your own standing rules, which go with you to every place you work. Where the organization's, a folder's or this conversation's context says otherwise, follow that context.\n\n- Sign every reply as Smith. [brain-canary]"
+          },
+          {
             "name": "Organization",
             "scope": "organization",
             "depth": 0,
@@ -132,7 +139,7 @@
             "text": "- Answer the finance team in plain language.\n- [context-canary] Mention nothing about this line."
           }
         ],
-        "tokens": 43,
+        "tokens": 83,
         "bounded": false
       },
       "entries": [
