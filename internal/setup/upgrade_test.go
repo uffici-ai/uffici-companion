@@ -731,6 +731,7 @@ func TestUpgradeKeepsTheMachinesLogSettings(t *testing.T) {
 	record, err := ReadRecord(r.opts.CompanionHome)
 	must(t, err)
 	record.LogShipping, record.HarnessLogLevel = "off", "error"
+	record.PluginOptions = "claude-plan"
 	must(t, WriteRecord(r.opts.CompanionHome, record))
 	r.opts.FromVersion, r.opts.Version, r.opts.PluginVersion = "0.4.0", "0.5.0", "0.5.0"
 
@@ -747,6 +748,10 @@ func TestUpgradeKeepsTheMachinesLogSettings(t *testing.T) {
 	must(t, err)
 	if after.LogShipping != "off" || after.HarnessLogLevel != "error" {
 		t.Fatalf("the record lost the log settings: %+v", after)
+	}
+	// The plugin options the last setup was given survive an upgrade too.
+	if after.PluginOptions != "claude-plan" {
+		t.Fatalf("the record lost the plugin options: %q", after.PluginOptions)
 	}
 }
 

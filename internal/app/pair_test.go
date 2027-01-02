@@ -177,7 +177,7 @@ type scriptedPairer struct {
 	polls   []func() (protocol.PairingPollResponse, error)
 }
 
-func (s *scriptedPairer) Open(context.Context, protocol.HarnessFacts, string, string, string) (protocol.PairingResponse, error) {
+func (s *scriptedPairer) Open(context.Context, protocol.HarnessFacts, string, string, string, int) (protocol.PairingResponse, error) {
 	if s.openErr != nil {
 		return protocol.PairingResponse{}, s.openErr
 	}
@@ -346,6 +346,88 @@ func TestAPortalCodePairsWithoutAQuestion(t *testing.T) {
 	}
 	if refusals := double.Refusals(); len(refusals) != 0 {
 		t.Fatalf("the double refused: %v", refusals)
+	}
+}
+
+// 🔴 #3426: with the preview's organization the pairing asks for the second
+// binding, and the key is written only once it opened for that organization.
+func TestAPreviewedCodePairsBoundToItsOrganization(t *testing.T) {
+	double, config, pairer := pairRig(t)
+	const org = "44ba097b-4e0a-4165-9dc3-aba24790df65"
+	double.OfferPairingIn(portalCode, gatewaytest.PairingOffer{
+		AgentID: "e2a7f46c-aa42-48ec-ae37-a63815f4a700", OrgSlug: "acme", AgentSlug: "smith", Key: pairedKey, OrganizationID: org,
+	})
+	out := &syncBuffer{}
+	code := Pair(context.Background(), config, out, PairOptions{
+		Harness: protocol.HarnessFacts{Kind: "example", Version: "1"}, Pairer: pairer, Code: portalCode,
+		OrganizationID: org, Sleep: noSleep,
+	})
+	if code != ExitOK {
+		t.Fatalf("Pair exited %d:\n%s", code, out.String())
+	}
+	if requests := double.PairingRequests(); len(requests) != 1 || requests[0].SealBinding != 2 {
+		t.Fatalf("the second binding was not asked: %+v", requests)
+	}
+	if loaded, err := LoadAgentKey(config.Home, ""); err != nil || loaded != pairedKey {
+		t.Fatalf("the key was not written: %q, %v", loaded, err)
+	}
+}
+
+// 🔴 #3426 requirement 14: the paired agent is judged before its key is
+// written; a refused one is discarded, the refusal said as it is.
+func TestAPairedAgentTheMachineRefusesWritesNoKey(t *testing.T) {
+	double, config, pairer := pairRig(t)
+	double.OfferPairingIn(portalCode, gatewaytest.PairingOffer{
+		AgentID: "e2a7f46c-aa42-48ec-ae37-a63815f4a700", OrgSlug: "acme", AgentSlug: "smith", Key: pairedKey,
+	})
+	var judged string
+	out := &syncBuffer{}
+	code := Pair(context.Background(), config, out, PairOptions{
+		Harness: protocol.HarnessFacts{Kind: "example", Version: "1"}, Pairer: pairer, Code: portalCode, Sleep: noSleep,
+		Accept: func(agentID, agentSlug, _ string) error {
+			judged = agentID + " " + agentSlug
+			return errors.New("the home belongs to another agent")
+		},
+	})
+	if code != ExitConfig || judged != "e2a7f46c-aa42-48ec-ae37-a63815f4a700 smith" {
+		t.Fatalf("Pair exited %d, judged %q:\n%s", code, judged, out.String())
+	}
+	if !strings.Contains(out.String(), "the home belongs to another agent") {
+		t.Fatalf("the refusal was not said:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(config.Home, "agent-key")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a key was written: %v", err)
+	}
+}
+
+// 🔴 #3426: a paired answer for another organization, or one that names none,
+// writes nothing — the preview the person acted on named this one.
+func TestAPairedAnswerForAnotherOrganizationWritesNothing(t *testing.T) {
+	for name, answered := range map[string]string{
+		"another organization": "0b0f7a52-26c4-4f0e-9d0f-5a9f3f6a7c21",
+		"no organization":      "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			double, config, pairer := pairRig(t)
+			double.OfferPairingIn(portalCode, gatewaytest.PairingOffer{
+				AgentID: "e2a7f46c-aa42-48ec-ae37-a63815f4a700", OrgSlug: "acme", AgentSlug: "smith", Key: pairedKey,
+				OrganizationID: answered,
+			})
+			out := &syncBuffer{}
+			code := Pair(context.Background(), config, out, PairOptions{
+				Harness: protocol.HarnessFacts{Kind: "example", Version: "1"}, Pairer: pairer, Code: portalCode,
+				OrganizationID: "44ba097b-4e0a-4165-9dc3-aba24790df65", Sleep: noSleep,
+			})
+			if code == ExitOK {
+				t.Fatalf("Pair succeeded:\n%s", out.String())
+			}
+			if _, err := LoadAgentKey(config.Home, ""); err == nil {
+				t.Fatal("a key was written")
+			}
+			if !strings.Contains(out.String(), "not for the organization") {
+				t.Fatalf("the reason was not said:\n%s", out.String())
+			}
+		})
 	}
 }
 

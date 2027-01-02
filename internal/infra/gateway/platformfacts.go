@@ -38,6 +38,8 @@ type storedFeatures struct {
 type platformFacts struct {
 	dir string
 	log *slog.Logger
+	// onAgent hears a connect ticket's agent (#3426).
+	onAgent func(agentID, slug, organizationID string)
 
 	mu            sync.Mutex
 	org           string
@@ -99,6 +101,13 @@ func (f *platformFacts) setOrganization(id string) {
 	f.mu.Lock()
 	f.org = id
 	f.mu.Unlock()
+}
+
+// setAgent hands a connect ticket's agent to the host's listener.
+func (f *platformFacts) setAgent(agentID, slug, organizationID string) {
+	if f.onAgent != nil && agentID != "" {
+		f.onAgent(agentID, slug, organizationID)
+	}
 }
 
 func (f *platformFacts) organization() (string, bool) {

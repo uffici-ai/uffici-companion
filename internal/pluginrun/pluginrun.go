@@ -303,7 +303,7 @@ func (s *Supervisor) start() (*running, error) {
 		Tools: plan.Tools, PassEnv: plan.Manifest.Run.PassEnv, Env: s.o.Env, GOOS: s.o.GOOS,
 		DataDir: plan.Record.DataDir, InstanceHome: plan.Record.InstanceHome,
 		WireSocket: s.o.WireSocket, WireTokenFile: s.o.WireTokenFile, SocketDir: s.socketDir,
-		RunEnv: plan.Record.RunStep.Env,
+		RunEnv: plan.Record.RunStep.Env, PluginOptions: plan.Record.PluginOptions,
 	})
 	procgroup.Prepare(cmd)
 	// Plain pipes, not exec's: the process is waited for on its own, so a

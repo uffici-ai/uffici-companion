@@ -320,10 +320,10 @@ var driftKinds = []struct {
 }
 
 // driftNotYetReported is the line for no report from a plugin as new as the
-// companion (#3636): a plugin that starts its harness on demand reports the
-// harness's drift once it has started it, so "does not report" would be false
-// after every restart.
-const driftNotYetReported = "not reported yet — the plugin reports its harness's drift once its harness has started"
+// companion (#3636): a plugin sends drift only in its hello, and one that starts
+// its harness on demand says hello before it has, so its report comes with its
+// next connection after the start; "does not report" would be false.
+const driftNotYetReported = "not reported yet — the plugin reports its harness's drift when it next connects to the companion after starting its harness"
 
 // describeDrift is the doctor's lines about the harness's drift from the
 // plugin policy (#1994 decision 13): one per kind present, `none` when the

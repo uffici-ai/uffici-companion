@@ -137,6 +137,7 @@ func (c *client) mintConnect(ctx context.Context, harness protocol.HarnessFacts,
 	}
 	if c.facts != nil {
 		c.facts.setOrganization(answer.OrganizationID)
+		c.facts.setAgent(answer.AgentID, answer.AgentSlug, answer.OrganizationID)
 	}
 	return answer.Ticket, nil
 }

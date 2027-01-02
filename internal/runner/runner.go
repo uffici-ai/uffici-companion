@@ -519,8 +519,24 @@ func (r *Runner) expectAck(ctx context.Context, step fixture.Step) string {
 		}
 		return false
 	}
-	return r.waitFor(ctx, step.WithinMs, matched,
+	miss := r.waitFor(ctx, step.WithinMs, matched,
 		fmt.Sprintf("no ack with outcome %q and session %q", step.Outcome, step.Session))
+	if miss == "" {
+		return ""
+	}
+	// What came instead, so a failed run says which way it went.
+	r.events.mu.Lock()
+	defer r.events.mu.Unlock()
+	got := []string{}
+	for _, ack := range r.events.acks {
+		if ack.requestID == current {
+			got = append(got, fmt.Sprintf("%s/%s", ack.outcome, ack.session))
+		}
+	}
+	if len(got) == 0 {
+		return miss + "; the request was not acked"
+	}
+	return miss + "; acked " + strings.Join(got, ", ")
 }
 
 func (r *Runner) expectPost(ctx context.Context, step fixture.Step) string {

@@ -120,6 +120,10 @@ type Config struct {
 	// plugin's manifest, else `$UFFICI_HOME/workspace`. WorkspaceFrom says which.
 	Workspace     string
 	WorkspaceFrom string
+	// WorkspaceEnvIgnored reports a UFFICI_WORKSPACE left unused (#3426
+	// requirement 20): an agent's home under the profiles directory takes it only
+	// when it lies inside that home, so two agents never share one workspace.
+	WorkspaceEnvIgnored bool
 	// WorkspaceAllowDotfiles is `UFFICI_WORKSPACE_ALLOW_DOTFILES=1`: the fence
 	// then admits hidden names inside the workspace.
 	WorkspaceAllowDotfiles bool
@@ -207,6 +211,12 @@ func LoadConfig(env Env, flags Config) (Config, error) {
 	if config.SocketPath == "" {
 		config.SocketPath = filepath.Join(config.Home, SocketFile)
 	}
+	// 🔴 Two agents on one machine never share the wire's port (#3426
+	// requirement 20): an agent's home under the profiles directory names its own.
+	if config.Transport == contracts.TransportTCP && config.TCPAddr == "" && setup.IsProfileHome(config.Home) &&
+		strings.TrimSpace(env("UFFICI_COMPANION_PORT")) == "" {
+		return config, fmt.Errorf("this agent's home serves the wire over TCP, which needs its own port beside the machine's other agents: pass --tcp 127.0.0.1:<port> or set UFFICI_COMPANION_PORT")
+	}
 	if config.TCPAddr == "" {
 		port := DefaultTCPPort
 		if raw := strings.TrimSpace(env("UFFICI_COMPANION_PORT")); raw != "" {
@@ -265,6 +275,9 @@ func LoadConfig(env Env, flags Config) (Config, error) {
 func loadTransferConfig(env Env, config *Config) error {
 	if config.Workspace == "" {
 		config.Workspace, config.WorkspaceFrom = strings.TrimSpace(env("UFFICI_WORKSPACE")), "UFFICI_WORKSPACE"
+		if config.Workspace != "" && setup.IsProfileHome(config.Home) && !insideHome(config.Workspace, config.Home) {
+			config.Workspace, config.WorkspaceFrom, config.WorkspaceEnvIgnored = "", "", true
+		}
 	}
 	if config.Workspace == "" {
 		if record, err := setup.ReadRecord(config.Home); err == nil && record.Workspace != "" {
@@ -428,6 +441,16 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 	// Directories an older companion created unmarked are marked once, where
 	// that is certain (#3427 requirement 5).
 	BackfillMarkers(config)
+	if config.WorkspaceEnvIgnored {
+		// 🔴 Never the path: it names the person's directories.
+		logger.Warn("UFFICI_WORKSPACE is ignored: this agent's home is one of several on the machine and takes a workspace only inside itself",
+			slog.String("event", "workspace.env_ignored"))
+	}
+	// 🔴 A workspace another agent's home owns is never served (#3426
+	// requirement 20): its files are that agent's.
+	if err := checkWorkspaceOwner(config.Workspace, config.Home); err != nil {
+		return ExitConfig, err
+	}
 	files, workspace := buildTransfers(config, host, logger, func() (int64, bool) {
 		if wire := served.Load(); wire != nil {
 			return wire.PrefetchAsked()
@@ -537,12 +560,18 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 			return pushes.Handle(ctx, payload)
 		}
 	}
+	// 🔴 Every other agent's home and the companion's own program, refused to
+	// every sandbox folder (#3426, #3673): too many to tell a plugin refuses to
+	// start rather than send a shortened list.
+	denyRoots, err := machineDenyRoots(config, os.Executable, os.UserHomeDir, os.Getenv)
+	if err != nil {
+		return ExitConfig, fmt.Errorf("the plugin was not started: %w", err)
+	}
 	// The plugin process this home's record names (#3254), told of every hello.
 	var supervisor atomic.Pointer[pluginrun.Supervisor]
 	wire, err = surface.New(listener, manager, surface.Options{
 		Token: token, Logger: logger, Version: config.Version, Workspace: workspace,
-		// 🔴 The companion's own program, refused to every sandbox folder (#3673).
-		DenyRoots: programDenyRoots(os.Executable, os.UserHomeDir),
+		DenyRoots: denyRoots,
 		// The plugin's last status report, kept for `uffici doctor` (#3255).
 		StateDir: filepath.Join(config.Home, surface.StateDir),
 		Calls: callHandlers(map[string]surface.CallHandler{
@@ -1101,6 +1130,13 @@ func buildGatewayHost(config Config, logger *slog.Logger, harness func() (string
 	filesClient.Timeout = 0
 	reg, err := registry.New(registry.Config{AgentsHost: registry.KindGateway, Gateway: gateway.Options{
 		BaseURL: config.GatewayURL, Key: key, InstanceID: instanceID, Version: config.Version,
+		// #3426: the home keeps its agent's name current; a key that is not the
+		// home's agent is said, never written over.
+		OnAgent: func(agentID, slug, organizationID string) {
+			if err := setup.RefreshAgentIdentity(config.Home, agentID, slug, organizationID); err != nil {
+				logger.Warn("this home's agent file could not be kept current", slog.String("event", "home.agent_file_failed"), slog.String("errorName", "refresh_failed"))
+			}
+		},
 		Harness: harness, Plugin: plugin, HTTPClient: httpClient, LogsHTTPClient: logsClient, FilesHTTPClient: filesClient,
 		Logger: logger.With(slog.String("component", "gateway")),
 		// The platform's feature list survives a restart with no network (#3420).
@@ -1184,6 +1220,9 @@ func buildTransfers(config Config, host contracts.AgentsHost, logger *slog.Logge
 			Logger: logger.With(slog.String("component", "files")),
 		})
 		if err == nil {
+			if err := claimWorkspace(ws.Root(), config.Home); err != nil {
+				logger.Warn("the workspace's owner could not be recorded", slog.String("event", "workspace.owner_failed"), slog.String("error", errorKind(err)))
+			}
 			return engine, ws.Root()
 		}
 	}
@@ -1228,31 +1267,23 @@ func BackfillMarkers(config Config) {
 func (c Config) WorkspaceNamed() bool { return c.WorkspaceFrom == "UFFICI_WORKSPACE" }
 
 // insideDir reports whether path is strictly inside dir, lexically.
-// programDenyRoots is the hello's `machine.denyRoots` (#3673): the real folder the
-// companion's program runs from, when it lies inside the person's home — the one
-// place a sandbox write folder could reach it and an overwritten program runs as the
-// person outside any sandbox. A system folder needs no entry (the person cannot write
-// it), and one like /opt/homebrew/bin must stay readable. Nil when unknown.
-func programDenyRoots(executable func() (string, error), userHome func() (string, error)) []string {
-	program, err := executable()
-	if err != nil || program == "" {
-		return nil
-	}
-	if resolved, err := filepath.EvalSymlinks(program); err == nil {
-		program = resolved
-	}
+// machineDenyRoots is the hello's `machine.denyRoots` (#3426 requirement 22,
+// #3673): every agent's home on this machine and what else a plugin's harness
+// must never reach, built by setup.MachineDenyRoots. An error is the sentence
+// the companion refuses to start its plugin with, never a shortened list.
+func machineDenyRoots(config Config, executable func() (string, error), userHome func() (string, error), getenv func(string) string) ([]string, error) {
 	home, err := userHome()
 	if err != nil || home == "" {
-		return nil
+		return nil, nil
 	}
-	if resolved, err := filepath.EvalSymlinks(home); err == nil {
-		home = resolved
+	program, err := executable()
+	if err != nil {
+		program = ""
 	}
-	dir := filepath.Dir(program)
-	if !insideDir(dir, home) {
-		return nil
-	}
-	return []string{dir}
+	return setup.MachineDenyRoots(setup.DenyRootSources{
+		UserHome: home, Home: config.Home, Workspace: config.Workspace, Executable: program,
+		GOOS: runtime.GOOS, XDGConfigHome: getenv("XDG_CONFIG_HOME"),
+	})
 }
 
 func insideDir(path, dir string) bool {
@@ -1279,8 +1310,22 @@ func reconcileHandlers(host contracts.AgentsHost, files *transfer.Engine, manage
 	}
 	return (&reconcile.Handler{
 		Host: host, Folders: files, NotOwn: reconcile.IsNotOwn(transfer.ErrNotOwnFolder),
-		Open: manager.OpenFor, Logger: logger.With("component", "reconcile"),
+		Open: openInWorkspace(host, manager), Logger: logger.With("component", "reconcile"),
 	}).Handlers()
+}
+
+// openInWorkspace answers whether a conversation's folder is in use: a request
+// of its own, or of a task working in it (#3952, panel point 9).
+func openInWorkspace(host contracts.AgentsHost, manager *requests.Manager) func(string) bool {
+	workspaces, _ := host.(interface {
+		WorkspaceOf(requestID string) (string, bool)
+	})
+	return func(conversationID string) bool {
+		if workspaces == nil {
+			return manager.OpenFor(conversationID)
+		}
+		return manager.OpenInWorkspace(conversationID, workspaces.WorkspaceOf)
+	}
 }
 
 // callHandlers merges the call-op tables: the agent's memory (#2385) is four ops

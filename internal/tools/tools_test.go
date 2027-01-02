@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -151,9 +152,13 @@ func TestTheCatalogIsCachedPerConversationForAMinute(t *testing.T) {
 
 func TestAFailedListIsNotCachedAndCarriesThePlatformsSentence(t *testing.T) {
 	host := &fakeHost{listErr: classified{"platform_unavailable", "The platform is unavailable; try again."}}
-	h, _, _ := newHandler(host)
+	h, _, logs := newHandler(host)
 	_, err := h.List(context.Background(), json.RawMessage(`{"conversationId":"conv_1"}`))
 	failure := failureOf(t, err)
+	if line := logs.String(); !strings.Contains(line, `"event":"tools.list_failed"`) ||
+		!strings.Contains(line, `"upstream":"platform_unavailable"`) {
+		t.Fatalf("log %s lacks the list_failed line", line)
+	}
 	if failure.Class != wire.ClassUpstreamFailed || failure.Instruction != "The platform is unavailable; try again." ||
 		string(failure.Upstream) != `{"class":"platform_unavailable"}` {
 		t.Fatalf("failure = %+v", failure)
@@ -445,5 +450,42 @@ func TestAMalformedRerunIsMalformedPayload(t *testing.T) {
 				t.Fatalf("class %s after %d host calls, want malformed_payload and none", failure.Class, host.calls)
 			}
 		})
+	}
+}
+
+// #4023: a catalog over the call bound used to fail with no line at all, so an
+// agent quietly lost every platform tool. The refusal must name its size.
+func TestATooLargeCatalogIsRefusedAndLogged(t *testing.T) {
+	big := strings.Repeat("x", 4096)
+	tools := make([]contracts.Tool, 0, 80)
+	for i := range 80 {
+		tools = append(tools, contracts.Tool{Name: "tool_" + strconv.Itoa(i), Description: big, Permission: "allow"})
+	}
+	h, _, logs := newHandler(&fakeHost{tools: tools})
+	_, err := h.List(context.Background(), json.RawMessage(`{"conversationId":"conv_1"}`))
+	failure := failureOf(t, err)
+	if failure.Class != wire.ClassUpstreamFailed || failure.Instruction != TooLargeInstruction {
+		t.Fatalf("failure = %+v", failure)
+	}
+	line := logs.String()
+	for _, want := range []string{`"event":"tools.list_too_large"`, `"tools":80`, `"limit":`, `"bytes":`} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("log %s lacks %s", line, want)
+		}
+	}
+	if strings.Contains(line, big[:64]) {
+		t.Fatalf("the log carries a tool's description: %s", line)
+	}
+}
+
+func TestAnInvalidCatalogIsLoggedAsInvalidNotTooLarge(t *testing.T) {
+	h, _, logs := newHandler(&fakeHost{tools: []contracts.Tool{{Name: "not a valid name!", Description: "d", Permission: "allow"}}})
+	_, err := h.List(context.Background(), json.RawMessage(`{"conversationId":"conv_1"}`))
+	if failure := failureOf(t, err); failure.Instruction != UnreadableInstruction {
+		t.Fatalf("failure = %+v", failure)
+	}
+	line := logs.String()
+	if !strings.Contains(line, `"event":"tools.list_invalid"`) || strings.Contains(line, "tools.list_too_large") {
+		t.Fatalf("log %s", line)
 	}
 }

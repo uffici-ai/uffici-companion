@@ -56,6 +56,10 @@
 		"code": {
 			"type": "string",
 			"pattern": "^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}$"
+		},
+		"sealBinding": {
+			"type": "number",
+			"const": 2
 		}
 	},
 	"required": [

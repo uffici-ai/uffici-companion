@@ -99,7 +99,7 @@ func runSignIn(ctx context.Context, record Record, m Manifest, dir string, env f
 		Argv: bareCommand(step.Command, tools), Dir: record.PluginPath, Terminal: &terminal,
 		Env: StepEnv(StepSignIn, StepFacts{
 			Tools: tools, PassEnv: m.Run.PassEnv, Env: env, GOOS: goos,
-			DataDir: record.DataDir, InstanceHome: record.InstanceHome, RunEnv: record.RunStep.Env,
+			DataDir: record.DataDir, InstanceHome: record.InstanceHome, RunEnv: record.RunStep.Env, PluginOptions: record.PluginOptions,
 		}),
 	})
 }

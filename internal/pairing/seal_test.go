@@ -20,18 +20,25 @@ type vector struct {
 		AgentID   string `json:"agentId"`
 		OrgSlug   string `json:"orgSlug"`
 		AgentSlug string `json:"agentSlug"`
+		// OrganizationID is the second binding's fifth line (#3426).
+		OrganizationID string `json:"organizationId"`
 	} `json:"binding"`
 	Plaintext string `json:"plaintext"`
 	Sealed    Sealed `json:"sealed"`
 }
 
 func (v vector) binding() Binding {
-	return Binding{PairingID: v.Binding.PairingID, AgentID: v.Binding.AgentID, OrgSlug: v.Binding.OrgSlug, AgentSlug: v.Binding.AgentSlug}
+	return Binding{PairingID: v.Binding.PairingID, AgentID: v.Binding.AgentID, OrgSlug: v.Binding.OrgSlug, AgentSlug: v.Binding.AgentSlug, OrganizationID: v.Binding.OrganizationID}
 }
 
 func loadVector(t *testing.T) (vector, *ecdh.PrivateKey) {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/seal-vector.json")
+	return loadVectorFile(t, "testdata/seal-vector.json")
+}
+
+func loadVectorFile(t *testing.T, path string) (vector, *ecdh.PrivateKey) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +111,33 @@ func TestASealOpensOnlyForItsPairingAndItsKey(t *testing.T) {
 		if got, err := attempt(); !errors.Is(err, ErrUnopenable) || got != "" {
 			t.Errorf("%s: opened %q, err %v — want ErrUnopenable and nothing", name, got, err)
 		}
+	}
+}
+
+// The second binding (#3426): the organization's id is the fifth line, so a
+// delivery relabelled into another organization, or stripped of it, does not open.
+func TestTheSecondBindingOpensOnlyWithItsOrganization(t *testing.T) {
+	v, key := loadVectorFile(t, "testdata/seal-vector-v2.json")
+	if v.Binding.OrganizationID == "" {
+		t.Fatal("the second vector names no organization")
+	}
+	got, err := Open(v.Sealed, key, v.binding())
+	if err != nil || got != v.Plaintext {
+		t.Fatalf("Open: %q, %v — want the vector's plaintext", got, err)
+	}
+	for name, organization := range map[string]string{"another organization": "00000000-0000-4000-8000-000000000000", "no organization": ""} {
+		b := v.binding()
+		b.OrganizationID = organization
+		if got, err := Open(v.Sealed, key, b); !errors.Is(err, ErrUnopenable) || got != "" {
+			t.Errorf("%s: opened %q, err %v — want ErrUnopenable", name, got, err)
+		}
+	}
+	// And the first vector does not open with an organization added.
+	first, firstKey := loadVector(t)
+	b := first.binding()
+	b.OrganizationID = v.Binding.OrganizationID
+	if _, err := Open(first.Sealed, firstKey, b); !errors.Is(err, ErrUnopenable) {
+		t.Errorf("the first binding opened with an organization added: %v", err)
 	}
 }
 

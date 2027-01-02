@@ -134,6 +134,7 @@ func TestSetupRefusesBadFlagsAndNothingToDo(t *testing.T) {
 	for _, args := range [][]string{
 		{"setup", "--log-shipping", "maybe", "--no-pair", "--no-service", "--harness", "hermes"},
 		{"setup", "--harness-log-level", "trace", "--no-pair", "--no-service", "--harness", "hermes"},
+		{"setup", "--plugin-option", "Not A Word", "--no-pair", "--no-service", "--harness", "hermes"},
 	} {
 		errOut.Reset()
 		if code := run(args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), args[1]) {
@@ -736,5 +737,31 @@ func TestDoctorResetSettingsWithoutAPlugin(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "reset") {
 		t.Fatalf("said: %s", out.String())
+	}
+}
+
+// The plugin option is kept out of setup's help, which still lists the rest.
+func TestSetupHelpLeavesOutTheUndocumentedFlags(t *testing.T) {
+	var out, errOut bytes.Buffer
+	run([]string{"setup", "-h"}, &out, &errOut)
+	help := errOut.String()
+	if strings.Contains(help, "plugin-option") {
+		t.Fatalf("the help names the plugin option:\n%s", help)
+	}
+	for _, flag := range []string{"  -version", "  -harness ", "  -dry-run"} {
+		if !strings.Contains(help, flag) {
+			t.Fatalf("the help lost %q:\n%s", flag, help)
+		}
+	}
+}
+
+func TestSetupHelpNeverPrintsAGivenPairingCode(t *testing.T) {
+	var out, errOut bytes.Buffer
+	run([]string{"setup", "--pairing-code", "k7qp-2xmd", "--no-such-flag"}, &out, &errOut)
+	if all := out.String() + errOut.String(); strings.Contains(strings.ToLower(all), "k7qp-2xmd") {
+		t.Fatalf("the usage printed the pairing code:\n%s", all)
+	}
+	if !strings.Contains(errOut.String(), "  -pairing-code") {
+		t.Fatalf("no usage printed, so the check saw nothing:\n%s", errOut.String())
 	}
 }

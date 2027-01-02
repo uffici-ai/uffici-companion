@@ -123,6 +123,27 @@ func TestUninstallRemovesAMarkedHomeWhole(t *testing.T) {
 	}
 }
 
+// An uninstalled agent stops counting on this machine (#3426): its agent.json
+// goes with the home, so a different agent may be set up after it.
+func TestUninstallRemovesTheHomesAgentFile(t *testing.T) {
+	r := newUninstallRig(t)
+	mustDo(t, WriteAgentIdentity(r.home, AgentIdentity{AgentID: agentA, Slug: "smith", OrganizationID: otherOrg}))
+	if err := Uninstall(context.Background(), r.options()); err != nil {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+	if exists(r.home) || exists(filepath.Join(r.home, AgentFile)) {
+		t.Fatalf("the agent file stayed\n%s", r.out)
+	}
+	homes, err := ListHomes(HomeSources{UserHome: r.user, GOOS: "linux", UnitHomes: []string{}})
+	if err != nil || len(homes) != 0 {
+		t.Fatalf("homes after the uninstall: %+v, %v", homes, err)
+	}
+	check := PairedCheck{UserHome: r.user, GOOS: "linux", GatewayURL: choiceGateway, UnitHomes: []string{}, Home: DefaultHome(r.user)}
+	if _, err := CheckPairedAgent(check, agentB, "archer", orgOne); err != nil {
+		t.Fatalf("a different agent after the uninstall: %v", err)
+	}
+}
+
 // 🔴 A directory without this home's marker is never removed, and is named.
 func TestUninstallLeavesAndNamesWhatItDidNotCreate(t *testing.T) {
 	r := newUninstallRig(t)

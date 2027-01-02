@@ -1,0 +1,17 @@
+{
+	"reason": "the seal's binding versions are 2 and none; an unknown one is refused",
+	"value": {
+		"instanceId": "d4c3b2a1-f6e5-4d7c-8b9a-0f1e2d3c4b5a",
+		"client": {
+			"name": "uffici-companion",
+			"version": "0.28.0"
+		},
+		"harness": {
+			"kind": "codex",
+			"version": "0.120.1"
+		},
+		"publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"code": "K7QP-2XMD",
+		"sealBinding": 3
+	}
+}

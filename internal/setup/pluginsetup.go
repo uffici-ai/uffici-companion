@@ -56,6 +56,11 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 	}
 	defer staged.cleanup()
 	m := staged.manifest
+	// 🔴 Homes of one user are kept apart by each plugin's confinement (#3426
+	// requirement 16): the new plugin must declare it too, before any code is spent.
+	if opts.RequireConfined && !m.ConfinesCommands {
+		return fail(ExitConfig, "this machine already runs another agent, and plugin %s does not confine its commands, so it cannot share an operating-system user with it — use a separate operating-system user for it. Nothing was paired", m.Name)
+	}
 
 	// The notice, confirmed before any code is spent (requirement 13).
 	say("%s", strings.TrimRight(staged.notice, "\n"))
@@ -106,6 +111,9 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 	if code := pairStep(ctx, opts, out); code != ExitOK {
 		return code
 	}
+	if err := recordAgent(opts, out); err != nil {
+		return fail(ExitFailed, "%v", err)
+	}
 	if policy != nil {
 		say("step: write this machine's local policy to %s", filepath.Join(opts.CompanionHome, PolicyFile))
 		if err := writePolicy(opts.CompanionHome, *policy); err != nil {
@@ -125,6 +133,7 @@ func runPluginSetup(ctx context.Context, opts Options, out io.Writer) int {
 		ManifestVersion: 2, Harness: opts.Harness, Plugin: opts.Plugin,
 		GatewayURL: opts.GatewayURL, Service: !opts.NoService,
 		LogShipping: opts.Logs.shipping(), HarnessLogLevel: opts.Logs.harnessLevel(),
+		PluginOptions: opts.PluginOptions,
 		PluginVersion: m.Version, PluginSource: staged.source, PluginPath: versionDir,
 		DataDir: staged.homes.DataDir, InstanceHome: staged.homes.InstanceHome,
 		Requires: staged.tools, NoticeConfirmed: noticeDigest(staged.notice),
@@ -427,7 +436,7 @@ func installPluginVersion(ctx context.Context, s *stagedPlugin, opts Options, ou
 			return err
 		}
 	}
-	if err := runInstallSteps(ctx, s.manifest, s.vars(versionDir), versionDir, s.tools, s.homes, opts.Env, opts.GOOS, out); err != nil {
+	if err := runInstallSteps(ctx, s.manifest, s.vars(versionDir), versionDir, s.tools, s.homes, opts.Env, opts.GOOS, opts.PluginOptions, out); err != nil {
 		if created {
 			_ = os.RemoveAll(versionDir)
 		}
@@ -437,10 +446,11 @@ func installPluginVersion(ctx context.Context, s *stagedPlugin, opts Options, ou
 }
 
 // runInstallSteps runs every install step, in order, in the version directory.
-func runInstallSteps(ctx context.Context, m Manifest, vars map[string]string, dir string, tools []RecordedTool, homes PluginHomes, env func(string) string, goos string, out io.Writer) error {
+func runInstallSteps(ctx context.Context, m Manifest, vars map[string]string, dir string, tools []RecordedTool, homes PluginHomes, env func(string) string, goos, pluginOptions string, out io.Writer) error {
 	facts := StepFacts{
 		Tools: tools, PassEnv: m.Run.PassEnv, Env: env, GOOS: goos,
 		DataDir: homes.DataDir, InstanceHome: homes.InstanceHome, RunEnv: renderEnvMap(m.Run.Env, vars),
+		PluginOptions: pluginOptions,
 	}
 	for i, step := range m.Install {
 		_, _ = fmt.Fprintf(out, "step: the plugin's install step %d of %d\n", i+1, len(m.Install))

@@ -89,6 +89,10 @@ type Ring struct {
 	// ResetSession says start fresh (#2356): use no state from before this ring
 	// for this conversation — the first ring of a card's lane pass.
 	ResetSession bool `json:"resetSession"`
+	// WorkspaceConversationID names the conversation whose working folder this one
+	// shares on the machine: set only on a sub-conversation, naming its tree's
+	// workspace. Empty: the conversation's own folder.
+	WorkspaceConversationID string `json:"workspaceConversationId,omitempty"`
 }
 
 // RingCause is the entry that caused the request, and who wrote it — by
@@ -249,6 +253,26 @@ type PairingRequest struct {
 	// of the command an admin was given (#2209): with it the pairing needs no
 	// approval. Empty on the typed-code path. Secret-class: never logged.
 	Code string `json:"code,omitempty"`
+	// SealBinding 2 asks the platform to bind the organization's id into the seal
+	// and name it in the paired answer (#3426), so a key opens only for the
+	// organization the preview named. 0 is the first binding, an older platform's.
+	SealBinding int `json:"sealBinding,omitempty"`
+}
+
+// PairingPreviewRequest is `POST /v1/pairings/preview`'s body (#3426): which
+// agent a portal-issued code is for, asked BEFORE the code is spent. Secret-class
+// like the code it carries; sent with NO credential.
+type PairingPreviewRequest struct {
+	Code string `json:"code"`
+}
+
+// PairingPreviewResponse names the code's agent, its organization and whether
+// another machine already runs it. Nothing is claimed by asking.
+type PairingPreviewResponse struct {
+	AgentID            string `json:"agentId"`
+	AgentSlug          string `json:"agentSlug"`
+	OrganizationID     string `json:"organizationId"`
+	InstalledElsewhere bool   `json:"installedElsewhere"`
 }
 
 // PairingResponse is `POST /v1/pairings`' answer.
@@ -271,13 +295,16 @@ const (
 // PairingPollResponse is `GET /v1/pairings/{id}`'s answer: `pending` with a
 // retry delay, or `paired` with the key sealed to this pairing's public key.
 type PairingPollResponse struct {
-	Status            string     `json:"status"`
-	RetryAfterSeconds int        `json:"retryAfterSeconds,omitempty"`
-	AgentID           string     `json:"agentId,omitempty"`
-	OrgSlug           string     `json:"orgSlug,omitempty"`
-	AgentSlug         string     `json:"agentSlug,omitempty"`
-	KeyLast4          string     `json:"keyLast4,omitempty"`
-	Sealed            *SealedKey `json:"sealed,omitempty"`
+	Status            string `json:"status"`
+	RetryAfterSeconds int    `json:"retryAfterSeconds,omitempty"`
+	AgentID           string `json:"agentId,omitempty"`
+	OrgSlug           string `json:"orgSlug,omitempty"`
+	AgentSlug         string `json:"agentSlug,omitempty"`
+	KeyLast4          string `json:"keyLast4,omitempty"`
+	// OrganizationID is the organization the seal binds, on a pairing that asked
+	// for SealBinding 2 (#3426).
+	OrganizationID string     `json:"organizationId,omitempty"`
+	Sealed         *SealedKey `json:"sealed,omitempty"`
 }
 
 // SealedKey is the agent key as a pairing delivers it — only the pairing's own
@@ -307,6 +334,10 @@ type ConnectTicketResponse struct {
 	Ticket         string    `json:"ticket"`
 	ExpiresAt      time.Time `json:"expiresAt"`
 	OrganizationID string    `json:"organizationId,omitempty"`
+	// AgentID and AgentSlug name the agent the key belongs to (#3426), so a home
+	// can be told apart from its neighbours; absent from an older gateway.
+	AgentID   string `json:"agentId,omitempty"`
+	AgentSlug string `json:"agentSlug,omitempty"`
 }
 
 // ConversationTicketResponse answers a conversation-ticket mint. The

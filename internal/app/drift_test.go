@@ -117,7 +117,7 @@ func TestTheDoctorReportsThePluginsDrift(t *testing.T) {
 func TestTheDoctorDescribesTheDrift(t *testing.T) {
 	const predates = "not reported — the plugin predates the report; uffici upgrade brings one that does"
 	// #3636: a current plugin's missing report is "not yet", never "does not report".
-	const doesNot = "not reported yet — the plugin reports its harness's drift once its harness has started"
+	const doesNot = "not reported yet — the plugin reports its harness's drift when it next connects to the companion after starting its harness"
 	for _, testCase := range []struct {
 		name              string
 		drift             *wstransport.HealthDrift

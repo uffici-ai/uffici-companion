@@ -92,6 +92,10 @@ func newFor(t *testing.T, schema string) any {
 		return &Identity{}
 	case "pairing-poll-response":
 		return &PairingPollResponse{}
+	case "pairing-preview-request":
+		return &PairingPreviewRequest{}
+	case "pairing-preview-response":
+		return &PairingPreviewResponse{}
 	case "pairing-request":
 		return &PairingRequest{}
 	case "pairing-response":
@@ -145,6 +149,8 @@ var clientBodies = map[string]bool{
 	"reconcile-ticket-request": true, "conversation-status-request": true,
 	// An approval's open (#3416); the read and the claim carry no body.
 	"approval-open-request": true,
+	// The pairing preview (#3426).
+	"pairing-preview-request": true,
 }
 
 type golden struct{ schema, name string }

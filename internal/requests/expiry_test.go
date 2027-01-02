@@ -250,3 +250,37 @@ func TestOpenForNamesTheConversationOfAnOpenRequest(t *testing.T) {
 		t.Fatal("an expired request still reads open")
 	}
 }
+
+// OpenInWorkspace (#3952, panel point 9): a root's folder is in use while a task
+// working in it holds an open request, and only then.
+func TestOpenInWorkspaceNamesTheFolderATaskWorksIn(t *testing.T) {
+	clock := time.Date(2026, 12, 30, 14, 0, 0, 0, time.UTC)
+	manager, host := expiringRig(t, &clock)
+	task := ring("req_task", "c0001", "c0003")
+	task.Deadline = clock.Add(5 * time.Minute)
+	if err := host.DeliverRing(task); err != nil {
+		t.Fatal(err)
+	}
+	workspaceOf := func(requestID string) (string, bool) {
+		if requestID == "req_task" {
+			return "conv_root", true
+		}
+		return "", false
+	}
+	if !manager.OpenInWorkspace("conv_root", workspaceOf) {
+		t.Fatal("the root's folder reads unused while a task works in it")
+	}
+	if !manager.OpenInWorkspace("conv_1", workspaceOf) {
+		t.Fatal("the task's own conversation reads unused")
+	}
+	if manager.OpenInWorkspace("conv_other", workspaceOf) || manager.OpenInWorkspace("conv_root", nil) {
+		t.Fatal("a folder no open request works in reads in use")
+	}
+	clock = clock.Add(5*time.Minute + time.Second)
+	if err := manager.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if manager.OpenInWorkspace("conv_root", workspaceOf) {
+		t.Fatal("an expired task still holds the root's folder")
+	}
+}

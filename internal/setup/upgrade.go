@@ -32,6 +32,11 @@ const DefaultRestartTimeout = 3 * time.Minute
 type UpgradeOptions struct {
 	// Check only reports installed versus latest and changes nothing.
 	Check bool
+	// Homes is every home on this machine (#3426): the program's version is
+	// decided over all of them. AllHomes hands over with --all-homes, so the
+	// new program finishes every home and not only this one.
+	Homes    []ListedHome
+	AllHomes bool
 	// DryRun announces every step and performs none.
 	DryRun bool
 	// Version pins the companion release; PluginVersion the plugin's. Empty is
@@ -191,6 +196,13 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 		say("uffici upgrade: this machine runs a plugin that is its own process, which uffici %s cannot run (it needs %s or newer) — nothing was changed", companionTarget, PluginProcessSince)
 		return ExitConfig
 	}
+	// The program is every home's (#3426 requirement 18).
+	if companionMove {
+		if refusal := MachineRefusal(companionTarget, opts.Homes); refusal != "" {
+			say("uffici upgrade: %s", refusal)
+			return ExitConfig
+		}
+	}
 
 	// 🔴 The new binary was started with --version pinned to what it should
 	// be. If it is not that version the release is mis-stamped, and replacing
@@ -277,6 +289,9 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 			return ExitOK
 		}
 		args := []string{"upgrade", "--home", opts.CompanionHome, "--version", companionTarget, "--from-version", opts.Current}
+		if opts.AllHomes {
+			args = []string{"upgrade", "--all-homes", "--version", companionTarget, "--from-version", opts.Current}
+		}
 		if plugin.repo != "" {
 			args = append(args, "--plugin-version", plugin.target)
 		}
@@ -304,7 +319,7 @@ func Upgrade(ctx context.Context, opts UpgradeOptions, out io.Writer) int {
 	}
 	setupOpts := Options{
 		Harness: record.Harness, HarnessHome: record.HarnessHome, GatewayURL: gateway,
-		PluginVersion: plugin.target, DryRun: opts.DryRun,
+		PluginVersion: plugin.target, DryRun: opts.DryRun, PluginOptions: record.PluginOptions,
 		// 🔴 The machine's log settings as the last setup wrote them: an upgrade
 		// rewrites the unit, and must not quietly turn shipping back on.
 		Logs: LogSettings{Shipping: record.LogShipping, HarnessLevel: record.HarnessLogLevel},
@@ -590,6 +605,31 @@ func knowsPluginProcess(version string) bool {
 }
 
 // knowsRestartFlags reports whether a release's binary parses the restart flags.
+// knowsProfiles reports whether a release's binary knows several homes on one
+// machine (#3426 requirement 18); a prerelease of that release counts.
+func knowsProfiles(version string) bool {
+	v, ok := parseVersion(version)
+	since, _ := parseVersion(ProfilesSince)
+	since[3] = 0
+	return ok && compareVersions(v, since) >= 0
+}
+
+// MachineRefusal is why the program may not move to target, decided once over
+// EVERY home on this machine (#3426 requirement 18): a home running a plugin
+// that is its own process needs PluginProcessSince, more than one home needs
+// ProfilesSince. Empty allows it.
+func MachineRefusal(target string, homes []ListedHome) string {
+	if len(homes) > 1 && !knowsProfiles(target) {
+		return fmt.Sprintf("this machine runs %d agents, which uffici %s cannot tell apart (it needs %s or newer) — nothing was changed", len(homes), target, ProfilesSince)
+	}
+	for _, home := range homes {
+		if home.Record != nil && home.Record.IsPluginProcess() && !knowsPluginProcess(target) {
+			return fmt.Sprintf("the agent in %s runs a plugin that is its own process, which uffici %s cannot run (it needs %s or newer) — nothing was changed", home.Label(), target, PluginProcessSince)
+		}
+	}
+	return ""
+}
+
 func knowsRestartFlags(version string) bool {
 	v, ok := parseVersion(version)
 	since, _ := parseVersion(RestartFlagsSince)

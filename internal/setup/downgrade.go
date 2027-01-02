@@ -76,6 +76,9 @@ func Downgrade(ctx context.Context, opts DowngradeOptions, out io.Writer) int {
 	if record.IsPluginProcess() && !knowsPluginProcess(target) {
 		return refuse("this machine runs a plugin that is its own process, which uffici %s cannot run (it needs %s or newer) — nothing was changed", target, PluginProcessSince)
 	}
+	if refusal := MachineRefusal(target, opts.Homes); refusal != "" {
+		return refuse("%s", refusal)
+	}
 	// One train: the plugin goes back to the same release.
 	plugin := pluginState{target: target}
 	if record.Harness != "" {
@@ -156,7 +159,8 @@ func Downgrade(ctx context.Context, opts DowngradeOptions, out io.Writer) int {
 	default:
 		installed, err = installPlugin(ctx, Options{
 			Harness: record.Harness, HarnessHome: record.HarnessHome, PluginVersion: target,
-			GOOS: opts.GOOS, UserHome: opts.UserHome, CompanionHome: opts.CompanionHome, Binary: opts.Binary, UID: opts.UID,
+			PluginOptions: record.PluginOptions,
+			GOOS:          opts.GOOS, UserHome: opts.UserHome, CompanionHome: opts.CompanionHome, Binary: opts.Binary, UID: opts.UID,
 			Env: opts.Env, LookPath: opts.LookPath, Runner: opts.Runner,
 			Release: func(repo string) Release { return opts.Release(repo, target) },
 		}, out, do)
@@ -270,7 +274,7 @@ func keptPluginStep(ctx context.Context, opts UpgradeOptions, record Record, out
 		phPluginDir: record.PreviousPluginPath, phDataDir: homes.DataDir,
 		phInstanceHome: homes.InstanceHome, phWorkspace: homes.Workspace,
 	}
-	if err := runInstallSteps(ctx, m, vars, record.PreviousPluginPath, tools, homes, opts.Env, opts.GOOS, out); err != nil {
+	if err := runInstallSteps(ctx, m, vars, record.PreviousPluginPath, tools, homes, opts.Env, opts.GOOS, record.PluginOptions, out); err != nil {
 		return record, err
 	}
 	next := renderedFor(record, m, vars, opts.GOOS)

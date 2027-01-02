@@ -244,7 +244,10 @@ func PluginDoctor(ctx context.Context, o PluginDoctorOptions) bool {
 	o.Say("notices", filepath.Join(record.PluginPath, NoticesFile))
 	if record.SignInStep != nil {
 		line := signInCommand(o.Home, o.DefaultHome)
-		if m.SignInNotice != "" {
+		// The notice describes the plugin's default sign-in. A machine set up with plugin
+		// options may sign in another way, which the plugin's own check reports below, so the
+		// notice is left out there rather than contradict it.
+		if m.SignInNotice != "" && record.PluginOptions == "" {
 			if text, err := readAssetText(record.PluginPath, m.SignInNotice); err == nil {
 				line += " — " + strings.TrimSpace(text)
 			}
@@ -258,7 +261,7 @@ func PluginDoctor(ctx context.Context, o PluginDoctorOptions) bool {
 			Out: &linePrefixer{out: o.Out, prefix: fmt.Sprintf("  %-12s ", "plugin")},
 			Env: StepEnv(StepDoctor, StepFacts{
 				Tools: tools, PassEnv: m.Run.PassEnv, Env: o.Env, GOOS: o.GOOS,
-				DataDir: record.DataDir, InstanceHome: record.InstanceHome, RunEnv: record.RunStep.Env,
+				DataDir: record.DataDir, InstanceHome: record.InstanceHome, RunEnv: record.RunStep.Env, PluginOptions: record.PluginOptions,
 			}),
 		})
 		if err != nil {
@@ -362,7 +365,7 @@ func runRecordedStep(ctx context.Context, o PluginDoctorOptions, record Record, 
 		Out: &linePrefixer{out: o.Out, prefix: fmt.Sprintf("  %-12s ", "plugin")},
 		Env: StepEnv(kind, StepFacts{
 			Tools: tools, PassEnv: m.Run.PassEnv, Env: o.Env, GOOS: o.GOOS,
-			DataDir: record.DataDir, InstanceHome: record.InstanceHome, RunEnv: record.RunStep.Env,
+			DataDir: record.DataDir, InstanceHome: record.InstanceHome, RunEnv: record.RunStep.Env, PluginOptions: record.PluginOptions,
 		}),
 	})
 }

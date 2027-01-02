@@ -134,6 +134,30 @@ func TestADownloadThatNeverReachedTheServerIsUnreachable(t *testing.T) {
 	}
 }
 
+// 🔴 #3952: the working folder a request works in is the one its ring named —
+// the tree's — and the conversation's own when the ring named none.
+func TestARingNamesTheWorkingFolderOfItsTree(t *testing.T) {
+	const tree = "6f1c2e8a-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
+	r := newRig(t)
+	if _, ok := r.host.WorkspaceOf(requestID); ok {
+		t.Fatal("a request never rung has a working folder")
+	}
+	r.open(t)
+	r.ringIn(t, tree)
+	if workspace, ok := r.host.WorkspaceOf(requestID); !ok || workspace != tree {
+		t.Fatalf("WorkspaceOf = %q, %v, want the tree's", workspace, ok)
+	}
+	if conversation, _ := r.host.ConversationOf(requestID); conversation != conversationID {
+		t.Fatalf("the request's own conversation became %q", conversation)
+	}
+	plain := newRig(t)
+	plain.open(t)
+	plain.ring(t)
+	if workspace, ok := plain.host.WorkspaceOf(requestID); !ok || workspace != conversationID {
+		t.Fatalf("a plain ring's WorkspaceOf = %q, %v, want its own conversation", workspace, ok)
+	}
+}
+
 func TestAGrantIsAskedOnlyForARungRequestAndCheckedOnTheWayBack(t *testing.T) {
 	r := newRig(t)
 	if _, err := r.host.GrantTransfer(context.Background(), requestID, contracts.TransferAsk{Op: contracts.TransferDownload, Path: "x"}); !errors.Is(err, contracts.ErrUnknownRequest) {

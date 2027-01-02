@@ -189,6 +189,26 @@ func TestStepsSeeOnlyTheirOwnEnvironment(t *testing.T) {
 	}
 }
 
+// The plugin options a setup was given are recorded and reach the plugin's
+// install and sign-in steps as one variable; the companion reads none of them.
+func TestPluginOptionsAreRecordedAndPassedToThePluginsSteps(t *testing.T) {
+	r := newPluginRig(t)
+	terminal, _ := pipeTerminal(t)
+	r.opts.SignInTerminal = terminal
+	r.opts.PluginOptions = "claude-plan"
+	if code := r.run(); code != ExitOK {
+		t.Fatalf("exit %d:\n%s", code, r.out)
+	}
+	if got := r.record().PluginOptions; got != "claude-plan" {
+		t.Fatalf("recorded %q", got)
+	}
+	for _, file := range []string{"install.env", "signin.env"} {
+		if got := readEnv(t, filepath.Join(r.homes().DataDir, file))[EnvPluginOptions]; got != "claude-plan" {
+			t.Errorf("%s: %s=%q", file, EnvPluginOptions, got)
+		}
+	}
+}
+
 func TestSignInCommand(t *testing.T) {
 	t.Setenv("UFFICI_LEAK_PROBE", "from the companion's own environment")
 	r := newPluginRig(t)

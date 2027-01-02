@@ -190,6 +190,15 @@ main() {
     if [ -f "$record" ]; then
       gateway=$(sed -n 's/.*"gatewayUrl"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$record" | head -n 1)
     fi
+    # Else the first other agent's home on this machine (#3426): one program
+    # serves one agents gateway.
+    if [ -z "$gateway" ] && [ -z "$home_arg" ] && [ -z "${UFFICI_HOME:-}" ]; then
+      for record in "$HOME/.uffici-profiles"/*/setup.json; do
+        [ -f "$record" ] || continue
+        gateway=$(sed -n 's/.*"gatewayUrl"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$record" | head -n 1)
+        [ -n "$gateway" ] && break
+      done
+    fi
     if [ -n "$gateway" ]; then gateway_from="recorded in setup.json"; else gateway="$default_gateway"; gateway_from="the default"; fi
   fi
   gateway="${gateway%/}"
@@ -275,6 +284,19 @@ main() {
     say "dry run: would install $prefix/bin/uffici ($("$work/unpacked/uffici" -version 2>/dev/null || echo 'version unknown')), then run: uffici setup $shown"
     "$work/unpacked/uffici" setup "$@"
     return $?
+  fi
+
+  # ── The machine's other agents first (#3426) ────────────────────────────
+  # The program is every agent's on this machine. The INSTALLED program is asked
+  # whether its homes allow this one — the same version rules and the same
+  # agents gateway — before anything is replaced; a program too old to know
+  # several homes has one, and is replaced as before.
+  if [ -x "$prefix/bin/uffici" ] && "$prefix/bin/uffici" profiles -h 2>&1 | grep -q 'check-install'; then
+    target="${version:-$release_tag}"
+    [ -n "$target" ] || target=$("$work/unpacked/uffici" -version 2>/dev/null | sed -n 's/^[^ ]* v*\([0-9][^ ]*\).*/\1/p')
+    if ! refusal=$("$prefix/bin/uffici" profiles --check-install --gateway-url "$gateway" ${target:+--version "$target"} 2>&1); then
+      die "${refusal#uffici: }" 2
+    fi
   fi
 
   # ── Installing ──────────────────────────────────────────────────────────

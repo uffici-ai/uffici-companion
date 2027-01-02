@@ -1296,6 +1296,35 @@ func (m *Manager) OpenFor(conversationID string) bool {
 	return held && !request.State.Terminal()
 }
 
+// OpenInWorkspace reports whether this companion holds an open request that works
+// in the conversation's folder: its own, or a task's whose tree shares it (#3952,
+// panel point 9) — a root's folder is never removed while one of its tasks still
+// works there. workspaceOf is the host's answer for a request id, asked outside the
+// manager's lock.
+func (m *Manager) OpenInWorkspace(conversationID string, workspaceOf func(requestID string) (string, bool)) bool {
+	m.mu.Lock()
+	open := make([]string, 0, len(m.byID))
+	for id, request := range m.byID {
+		if request.ConversationID == conversationID && !request.State.Terminal() {
+			m.mu.Unlock()
+			return true
+		}
+		if !request.State.Terminal() {
+			open = append(open, id)
+		}
+	}
+	m.mu.Unlock()
+	if workspaceOf == nil {
+		return false
+	}
+	for _, id := range open {
+		if workspace, known := workspaceOf(id); known && workspace == conversationID {
+			return true
+		}
+	}
+	return false
+}
+
 // Open reports how many requests are open, for `/healthz` and tests.
 func (m *Manager) Open() int {
 	m.mu.Lock()

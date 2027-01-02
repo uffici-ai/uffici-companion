@@ -48,12 +48,19 @@ type Binding struct {
 	AgentID   string
 	OrgSlug   string
 	AgentSlug string
+	// OrganizationID is bound as a fifth line for a pairing that asked
+	// `sealBinding: 2` (#3426); empty is the first binding's four lines.
+	OrganizationID string
 }
 
 // aad is the associated data a binding authenticates — the portal's
 // `pairingAad`, byte for byte.
 func (b Binding) aad() []byte {
-	return []byte(b.PairingID + "\n" + b.AgentID + "\n" + b.OrgSlug + "\n" + b.AgentSlug)
+	text := b.PairingID + "\n" + b.AgentID + "\n" + b.OrgSlug + "\n" + b.AgentSlug
+	if b.OrganizationID != "" {
+		text += "\n" + b.OrganizationID
+	}
+	return []byte(text)
 }
 
 // ErrUnopenable is every way a sealed key fails to open. One error on purpose: the
