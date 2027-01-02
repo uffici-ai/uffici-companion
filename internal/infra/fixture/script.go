@@ -76,6 +76,10 @@ type ScriptMemory struct {
 	// `platform_unavailable`, so one run can show memory working in one
 	// conversation and an outage in another.
 	UnavailableIn []string `json:"unavailableIn,omitempty"`
+	// Brain is the agent's brain memories (#4165): answered, level `brain`, on
+	// every recall that asks for the brain, whatever its query; the companion
+	// asks only for a plugin that declared `brainRecall`.
+	Brain []string `json:"brain,omitempty"`
 }
 
 // ScriptLogs scripts the logs ticket's answer (#2267).

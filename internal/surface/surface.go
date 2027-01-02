@@ -79,6 +79,9 @@ type Surface struct {
 	// foldersAsked is the ATTACHED plugin's ask for a folder per conversation
 	// (#3255), false while none is connected or when it did not ask.
 	foldersAsked bool
+	// brainAsked is the ATTACHED plugin's ask for its agent's brain on every
+	// recall (#4165), false while none is connected or when it did not ask.
+	brainAsked bool
 	// status is the attached connection's readiness (#3255).
 	status connStatus
 	// stateDir is where the plugin's last status report is kept for the doctor;
@@ -311,6 +314,7 @@ func (s *Surface) handle(ctx context.Context, conn contracts.Conn) {
 		s.prefetch = &asked
 	}
 	s.foldersAsked = hello.Capabilities != nil && hello.Capabilities.ConversationFolders
+	s.brainAsked = hello.Capabilities != nil && hello.Capabilities.BrainRecall
 	settingsAsked := hello.Capabilities != nil && hello.Capabilities.HarnessSettings != nil
 	s.instance = instanceOfHello(hello.Instance)
 	s.instance.sink = sink
@@ -664,6 +668,7 @@ func (s *Surface) release(connID string) {
 	s.support = nil
 	s.prefetch = nil
 	s.foldersAsked = false
+	s.brainAsked = false
 	s.settings.sink, s.settings.sent = nil, nil
 	s.instance = instanceState{}
 	s.mu.Unlock()

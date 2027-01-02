@@ -450,7 +450,7 @@ func TestConversationFoldersAreAdvertisedOnlyBesideFiles(t *testing.T) {
 		send(t, conn, map[string]any{
 			"v": 1, "type": "hello", "harness": "h", "harnessVersion": "1", "pluginVersion": "1",
 			"token": testToken, "contextBudgetTokens": 1000,
-			"capabilities":           map[string]any{"conversationFolders": true, "somethingNewer": map[string]any{"x": 1}},
+			"capabilities":           map[string]any{"conversationFolders": true, "brainRecall": true, "somethingNewer": map[string]any{"x": 1}},
 			"aFieldFromANewerPlugin": "ignored",
 		})
 		hello := receive(t, conn)
@@ -464,9 +464,13 @@ func TestConversationFoldersAreAdvertisedOnlyBesideFiles(t *testing.T) {
 		if !r.surface.ConversationFoldersAsked() {
 			t.Errorf("%s: the plugin's ask was not kept", tc.name)
 		}
+		// #4165: the brain ask is kept the same way, and dropped with the plugin.
+		if !r.surface.BrainRecallAsked() {
+			t.Errorf("%s: the plugin's brain ask was not kept", tc.name)
+		}
 		_ = conn.Close("")
 		deadline := time.Now().Add(testwait.Eventually)
-		for r.surface.ConversationFoldersAsked() {
+		for r.surface.ConversationFoldersAsked() || r.surface.BrainRecallAsked() {
 			if time.Now().After(deadline) {
 				t.Fatalf("%s: the ask outlived the plugin", tc.name)
 			}

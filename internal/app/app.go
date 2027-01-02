@@ -581,7 +581,14 @@ func Run(ctx context.Context, config Config, out io.Writer) (int, error) {
 			// A re-run of a recorded call (#2454): served beside the tool ops, so the
 			// hello advertises `rerun` with `tools`.
 			wirepkg.OpToolsRerun: toolCalls.Rerun,
-		}, (&memoryops.Handler{Host: host, Logger: logger.With("component", "memory")}).Handlers(), files.Handlers(),
+		}, (&memoryops.Handler{Host: host, Logger: logger.With("component", "memory"),
+			// The plugin's ask for its agent's brain on every recall (#4165).
+			BrainAsked: func() bool {
+				if wire := served.Load(); wire != nil {
+					return wire.BrainRecallAsked()
+				}
+				return false
+			}}).Handlers(), files.Handlers(),
 			// A person's approval for the harness's own command (#3416): all three
 			// ops, so the hello advertises `approvals`.
 			(&approvalops.Handler{Host: host, Logger: logger.With("component", "approvals")}).Handlers(),

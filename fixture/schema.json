@@ -70,6 +70,11 @@
           "description": "The conversations, by name, whose memory ops answer `platform_unavailable`: memory working in one conversation of a run and down in another.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
+        },
+        "brain": {
+          "description": "The agent's brain memories (#4165), answered at level `brain` on every recall that asks for the brain, whatever its query. The companion asks only for a plugin that declared `brainRecall`.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
         }
       }
     }

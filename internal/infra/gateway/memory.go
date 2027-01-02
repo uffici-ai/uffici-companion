@@ -58,6 +58,7 @@ func (h *Host) Memory(ctx context.Context, op contracts.MemoryOp, requestID stri
 	}
 	setRequestID(request, requestID)
 	h.dropUnadmittedTrigger(request)
+	h.dropUnadmittedBrain(request)
 	if err := h.api.ticketedOnce(ctx, conversationID, http.MethodPost, "/v1/memory/"+string(op),
 		request, answer, controlAttempts, h.sleep); err != nil {
 		h.logFailure("memory", err)
@@ -97,5 +98,20 @@ func (h *Host) dropUnadmittedTrigger(request any) {
 	features, known := h.facts.platformFeatures()
 	if !known || !slices.Contains(features, protocol.PlatformFeatureRecallTrigger) {
 		recall.Trigger = ""
+	}
+}
+
+// dropUnadmittedBrain clears a recall's `brain` unless the platform's feature
+// list admits it (#4165): an older gateway's strict recall refuses the field and
+// the whole recall with it, so without the feature the place's memories are
+// still recalled. An unknown list (never read) admits nothing.
+func (h *Host) dropUnadmittedBrain(request any) {
+	recall, ok := request.(*protocol.MemoryRecallRequest)
+	if !ok || !recall.Brain {
+		return
+	}
+	features, known := h.facts.platformFeatures()
+	if !known || !slices.Contains(features, protocol.PlatformFeatureBrainRecall) {
+		recall.Brain = false
 	}
 }

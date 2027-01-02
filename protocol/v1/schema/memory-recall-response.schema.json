@@ -19,7 +19,8 @@
 						"enum": [
 							"conversation",
 							"folder",
-							"organization"
+							"organization",
+							"brain"
 						]
 					},
 					"distance": {

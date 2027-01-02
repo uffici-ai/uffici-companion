@@ -243,6 +243,10 @@ type Capabilities struct {
 	// ConversationFolders asks for every file op to resolve inside the folder of
 	// the request's conversation, and for `files.folder` (#3255).
 	ConversationFolders bool `json:"conversationFolders,omitempty"`
+	// BrainRecall asks for every memory recall to reach the agent's own brain
+	// too (#4165): a hit may then carry level `brain`, which a plugin that did
+	// not ask never sees. Honoured only where the platform lists `brainRecall`.
+	BrainRecall bool `json:"brainRecall,omitempty"`
 	// HarnessSettings asks for the agent's harness settings to be relayed
 	// (#3433): in the companion's hello and as `settings` frames. An empty
 	// object on the wire; present means asked.

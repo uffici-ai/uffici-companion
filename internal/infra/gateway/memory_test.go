@@ -98,6 +98,37 @@ func TestMemorySendsARecallsTriggerOnlyToAPlatformThatAdmitsIt(t *testing.T) {
 	}
 }
 
+// 🔴 A recall asks for the agent's brain only of a platform that lists
+// `brainRecall` (#4165): an older gateway's strict recall would refuse the
+// field and the whole recall with it. Without the feature it is dropped and the
+// place's memories are still recalled.
+func TestMemoryAsksForTheBrainOnlyOfAPlatformThatAdmitsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		features []string
+		want     bool
+	}{
+		{"admitted", []string{"brainRecall"}, true},
+		{"not listed", []string{"recallTrigger"}, false},
+		{"empty list", []string{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.double.SetPlatformFeatures(tc.features)
+			r.open(t)
+			r.ring(t)
+			if _, err := r.host.Memory(context.Background(), contracts.MemoryRecall, requestID,
+				json.RawMessage(`{"requestId":"`+requestID+`","query":"pump","brain":true}`)); err != nil {
+				t.Fatalf("recall: %v", err)
+			}
+			calls := r.double.MemoryCalls()
+			if len(calls) != 1 || calls[0].Brain != tc.want {
+				t.Fatalf("the double saw %+v, want brain %v", calls, tc.want)
+			}
+		})
+	}
+}
+
 func TestMemoryRefusesAFieldThePlatformWouldNotTakeBeforeSending(t *testing.T) {
 	r := newRig(t)
 	r.open(t)

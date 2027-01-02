@@ -614,6 +614,34 @@ func TestMemoryCanBeTakenDownInOneConversation(t *testing.T) {
 	}
 }
 
+// #4165: the script's brain memories answer only a recall that asks for the
+// brain, at level `brain`, whatever its query.
+func TestBrainMemoriesAnswerOnlyARecallThatAsksForThem(t *testing.T) {
+	s := testScript()
+	s.Memory = &ScriptMemory{Brain: []string{"Check the pump first. [brain-memory-canary]"}}
+	host, err := New(s)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	claim, err := host.OpenDoorbell(context.Background(), contracts.Handlers{
+		OnRing: func(contracts.Ring) {}, OnCancel: func(string, contracts.CancelReason) {}, OnDisconnect: func(string) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = claim.Close() })
+	ring(t, host, "req_1")
+	ctx := context.Background()
+	asked, _ := host.Memory(ctx, contracts.MemoryRecall, "req_1", json.RawMessage(`{"query":"coffee","brain":true}`))
+	plain, _ := host.Memory(ctx, contracts.MemoryRecall, "req_1", json.RawMessage(`{"query":"coffee"}`))
+	if !strings.Contains(string(asked), `"level":"brain"`) || !strings.Contains(string(asked), "brain-memory-canary") {
+		t.Fatalf("a recall asking for the brain answered %s", asked)
+	}
+	if strings.Contains(string(plain), "brain") {
+		t.Fatalf("a recall that did not ask answered %s", plain)
+	}
+}
+
 // 🔴 #2454: a re-run resolves its URN against the calls made in the SAME
 // conversation — another conversation's, or one never made, is `not_found` —
 // answers the original tool's scripted result, and is recorded as a tool call

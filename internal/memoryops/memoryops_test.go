@@ -199,3 +199,63 @@ func TestNeverLogsAPayload(t *testing.T) {
 		t.Fatalf("a payload reached the log: %s", logs.String())
 	}
 }
+
+// 🔴 A recall reaches the agent's brain only when the attached plugin asked
+// (#4165): the ask is the companion's to add, never the plugin's to send, and it
+// rides a recall alone: a remember never carries it.
+func TestAsksForTheBrainOnlyWhenThePluginDeclaredIt(t *testing.T) {
+	recall := json.RawMessage(`{"requestId":"` + request + `","query":"pump"}`)
+	for _, tc := range []struct {
+		name  string
+		asked func() bool
+		want  bool
+	}{
+		{"asked", func() bool { return true }, true},
+		{"not asked", func() bool { return false }, false},
+		{"no hook", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := &fakeHost{answer: json.RawMessage(`{"hits":[],"degraded":false}`)}
+			calls := (&Handler{Host: host, BrainAsked: tc.asked}).Handlers()
+			if _, err := calls[wire.OpMemoryRecall](context.Background(), recall); err != nil {
+				t.Fatalf("recall: %v", err)
+			}
+			var sent map[string]any
+			_ = json.Unmarshal(host.body, &sent)
+			if got := sent["brain"] == true; got != tc.want {
+				t.Fatalf("the recall sent %v, want brain %v", sent, tc.want)
+			}
+		})
+	}
+	host := &fakeHost{answer: json.RawMessage(`{"urn":"` + factURN + `"}`)}
+	calls := (&Handler{Host: host, BrainAsked: func() bool { return true }}).Handlers()
+	if _, err := calls[wire.OpMemoryRemember](context.Background(),
+		json.RawMessage(`{"requestId":"`+request+`","text":"x"}`)); err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	if strings.Contains(string(host.body), "brain") {
+		t.Fatalf("a remember carried the brain ask: %s", host.body)
+	}
+}
+
+// A plugin cannot send the ask itself: the recall's wire shape refuses the
+// field, so the companion's capability is the only way in (#4165).
+func TestRefusesABrainFieldFromThePlugin(t *testing.T) {
+	host := &fakeHost{}
+	_, err := handler(host, nil)[wire.OpMemoryRecall](context.Background(),
+		json.RawMessage(`{"requestId":"`+request+`","query":"pump","brain":true}`))
+	if failureOfErr(t, err).Class != wire.ClassMalformedPayload || host.calls != 0 {
+		t.Fatalf("a plugin's brain field = %v after %d calls", err, host.calls)
+	}
+}
+
+// A brain hit is a valid answer to relay (#4165).
+func TestRelaysABrainHit(t *testing.T) {
+	hit := `{"hits":[{"urn":"` + factURN + `","level":"brain","distance":0.2,"text":"t","at":"2026-12-31T10:00:00.000Z","source":{"kind":"member_written"}}],"degraded":false}`
+	host := &fakeHost{answer: json.RawMessage(hit)}
+	out, err := (&Handler{Host: host, BrainAsked: func() bool { return true }}).Handlers()[wire.OpMemoryRecall](
+		context.Background(), json.RawMessage(`{"requestId":"`+request+`","query":"pump"}`))
+	if err != nil || !strings.Contains(string(out), `"brain"`) {
+		t.Fatalf("a brain hit relayed as %s, %v", out, err)
+	}
+}

@@ -11,6 +11,7 @@
 		"recallTrigger",
 		"instanceFacts",
 		"approvals",
-		"instanceFactsFrame"
+		"instanceFactsFrame",
+		"brainRecall"
 	]
 }

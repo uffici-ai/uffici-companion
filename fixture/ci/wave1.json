@@ -64,7 +64,10 @@
       }
     }
   },
-  "memory": { "unavailableIn": ["onboarding"] },
+  "memory": {
+    "unavailableIn": ["onboarding"],
+    "brain": ["The pump is checked before the compressor. [brain-memory-canary]"]
+  },
   "conversations": {
     "files": {
       "id": "c1f11e50-0000-4000-8000-00000000f11e",

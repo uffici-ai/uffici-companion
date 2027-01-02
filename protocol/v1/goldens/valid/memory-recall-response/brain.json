@@ -1,0 +1,15 @@
+{
+	"hits": [
+		{
+			"urn": "urn:uffici:fact:9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+			"level": "brain",
+			"distance": 0.22,
+			"text": "Check the invoice date before answering a billing question.",
+			"at": "2026-12-31T10:00:00.000Z",
+			"source": {
+				"kind": "member_written"
+			}
+		}
+	],
+	"degraded": false
+}

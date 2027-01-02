@@ -89,6 +89,7 @@ func (h *Host) Memory(_ context.Context, op contracts.MemoryOp, requestID string
 		var in struct {
 			Query string `json:"query"`
 			Limit int    `json:"limit"`
+			Brain bool   `json:"brain"`
 		}
 		if err := json.Unmarshal(body, &in); err != nil {
 			return nil, fmt.Errorf("fixture: a recall needs its query")
@@ -108,6 +109,17 @@ func (h *Host) Memory(_ context.Context, op contracts.MemoryOp, requestID string
 				"urn": f.urn, "level": "conversation", "distance": nil, "text": f.text,
 				"at": f.at.UTC().Format(time.RFC3339Nano), "source": map[string]string{"kind": "remembered"},
 			})
+		}
+		if in.Brain && h.script.Memory != nil {
+			for i, text := range h.script.Memory.Brain {
+				if len(hits) >= limit {
+					break
+				}
+				hits = append(hits, map[string]any{
+					"urn": brainFactURN(i), "level": "brain", "distance": nil, "text": text,
+					"at": "2026-12-31T10:00:00Z", "source": map[string]string{"kind": "member_written"},
+				})
+			}
 		}
 		return json.Marshal(map[string]any{"hits": hits, "degraded": false})
 	case contracts.MemoryForget:
@@ -134,6 +146,12 @@ func (h *Host) Memory(_ context.Context, op contracts.MemoryOp, requestID string
 		return json.Marshal(map[string]any{"urn": in.URN, "supersededBy": nil, "rows": []any{}})
 	}
 	return nil, fmt.Errorf("fixture: no memory op %q", op)
+}
+
+// brainFactURN is a scripted brain memory's URN: stable per position, so a run's
+// recalls name the same fact each time.
+func brainFactURN(i int) string {
+	return protocol.FactURN(fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1))
 }
 
 // MemoryCalls returns every memory op served, in order.

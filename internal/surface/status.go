@@ -97,6 +97,14 @@ func (s *Surface) ConversationFoldersAsked() bool {
 	return s.foldersAsked
 }
 
+// BrainRecallAsked reports whether the attached plugin asked, in its hello, for
+// its agent's brain on every recall (#4165): the plugin's choice.
+func (s *Surface) BrainRecallAsked() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.brainAsked
+}
+
 // serveStatusReport answers `status.report` (#3255). Served inline, in frame
 // order, so a report and the `ready` frame are never applied out of order.
 func (s *Surface) serveStatusReport(ctx context.Context, connID string, payload json.RawMessage) (json.RawMessage, error) {

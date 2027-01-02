@@ -61,6 +61,10 @@ type Handler struct {
 	Host Host
 	// Logger receives one line per op: the op, the request, the class. Nil discards.
 	Logger *slog.Logger
+	// BrainAsked reports whether the attached plugin declared `brainRecall`
+	// (#4165); a recall then asks the gateway for the agent's brain too. Nil asks
+	// never. Whether the platform takes it is the host's to decide.
+	BrainAsked func() bool
 }
 
 // Handlers maps each wire op to its CallHandler — all four, or the feature is not
@@ -108,6 +112,9 @@ func (h *Handler) serve(op string, memoryOp contracts.MemoryOp) surface.CallHand
 			ctx, cancel = context.WithTimeout(ctx, deadline-recallMargin/3)
 			defer cancel()
 			body = withDeadline(payload, deadline-recallMargin)
+			if h.BrainAsked != nil && h.BrainAsked() {
+				body = withBrain(body)
+			}
 		}
 		answer, err := h.Host.Memory(ctx, memoryOp, request.RequestID, body)
 		if err != nil {
@@ -126,6 +133,21 @@ func (h *Handler) serve(op string, memoryOp contracts.MemoryOp) surface.CallHand
 		h.logOp(op, request.RequestID, "", "")
 		return answer, nil
 	}
+}
+
+// withBrain adds `brain: true` to a recall (#4165): the companion's word, never
+// the plugin's, so a recall body the plugin sent never carries one.
+func withBrain(payload json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return payload
+	}
+	fields["brain"] = json.RawMessage("true")
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return payload
+	}
+	return out
 }
 
 // withDeadline rewrites a recall's deadline to the shorter one the gateway gets.

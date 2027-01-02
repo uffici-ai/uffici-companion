@@ -658,7 +658,15 @@ type MemoryRecallRequest struct {
 	// agent answered — or `model`. Sent only to a platform that lists
 	// `recallTrigger`; the companion drops it otherwise.
 	Trigger string `json:"trigger,omitempty"`
+	// Brain asks for the agent's own brain memories beside the place's (#4165):
+	// a hit then may carry level `brain`. Set by the companion, never the plugin,
+	// only when the plugin declared `brainRecall` and the platform lists it.
+	Brain bool `json:"brain,omitempty"`
 }
+
+// PlatformFeatureBrainRecall is the platform feature that admits a recall's
+// `brain` and answers `brain` hits (#4165).
+const PlatformFeatureBrainRecall = "brainRecall"
 
 // PlatformFeatureRecallTrigger is the platform feature that admits a recall's
 // `trigger` (#3509).

@@ -30,6 +30,10 @@
 				"prefetch",
 				"model"
 			]
+		},
+		"brain": {
+			"type": "boolean",
+			"const": true
 		}
 	},
 	"required": [

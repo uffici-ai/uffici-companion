@@ -110,6 +110,11 @@ hello before it has seen the companion's, so it cannot gate one on the other.
 the block a person saved for the agent in Uffici — in its hello and as
 [`settings`](#settings--companion--plugin) frames; a plugin without it is
 sent neither.
+`brainRecall: true` asks for every [`memory.recall`](#memoryrecall-memoryremember-memoryforget-memoryunfold) to reach the
+agent's own brain too: a hit may then name level `brain`. The companion adds
+the ask to the recall it forwards only where Uffici answers brain hits, so the
+plugin sends nothing else and gates nothing on the companion's hello; a plugin
+without the capability never sees a `brain` hit.
 
 `instance`, optional and gated on nothing, is the instance's facts as the plugin
 knows them, sent on every hello: `model`, the model id the instance runs
@@ -403,7 +408,7 @@ by the organization rather than by the agent. Every op is bound to the request t
 plugin is answering, like a tool call — a `requestId` the companion did not deliver is
 refused with `not_permitted` and nothing is sent — and each is sent at most once.
 
-- **`memory.recall`** `{requestId, query, limit?, deadlineMs?, trigger?}` → `{hits, degraded, missing?}`. `trigger` says who asked: `prefetch` for the plugin's own recall before a turn, `model` (the default) for the agent's call; Uffici shows the first as recalled before answering. A companion whose hello lists `recallTrigger` takes it — send it only then, because an older companion refuses the field and the recall with it. Every level the conversation sits under is searched — the organization, its folders, the conversation — and each hit names its `level` (`conversation`, `folder` or `organization`), never a folder. Of two near-duplicates the closer level wins. `distance` is `null` when full text found the hit; `degraded: true` says full text stood in for some or all of the answer, and `missing: ["embeddings"]` that the query itself could not be embedded. An empty `hits` with neither flag means nothing matched.
+- **`memory.recall`** `{requestId, query, limit?, deadlineMs?, trigger?}` → `{hits, degraded, missing?}`. `trigger` says who asked: `prefetch` for the plugin's own recall before a turn, `model` (the default) for the agent's call; Uffici shows the first as recalled before answering. A companion whose hello lists `recallTrigger` takes it — send it only then, because an older companion refuses the field and the recall with it. Every level the conversation sits under is searched — the organization, its folders, the conversation — and each hit names its `level` (`conversation`, `folder` or `organization`, and `brain`, the agent's own brain, only for a plugin that declared `brainRecall`), never a folder. Of two near-duplicates the closer level wins. `distance` is `null` when full text found the hit; `degraded: true` says full text stood in for some or all of the answer, and `missing: ["embeddings"]` that the query itself could not be embedded. An empty `hits` with neither flag means nothing matched.
 - 🔴 **`deadlineMs` is the plugin's whole budget**, and the companion answers inside it: it keeps a margin back and hands Uffici a shorter deadline still, so the answer arrives before a harness's own bound on the call. A deadline it misses is answered `upstream_failed` with a sentence saying memory could not be checked — never an empty recall that reads as "nothing remembered".
 - **`memory.remember`** `{requestId, text}` → `{urn}` — ONE fact about the work, on the request's conversation. There is no level: an agent writes where it is, and a person promotes.
 - **`memory.forget`** `{requestId, urn, replacementUrn?}` → `{urn, supersededBy}` — MARKS a fact an agent wrote in this conversation superseded, by a newer fact of this conversation or by the request. It never deletes; anything else is refused, carried as `upstream_failed` with Uffici's class `forget_refused` in `upstream`.

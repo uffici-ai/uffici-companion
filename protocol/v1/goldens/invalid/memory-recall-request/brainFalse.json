@@ -1,0 +1,8 @@
+{
+	"reason": "`brain` is only ever `true`: an absent field is the one way not to ask (#4165)",
+	"value": {
+		"requestId": "6f1c0f7a-2f0e-4f2e-9b1e-0d6a0b5c7e21",
+		"query": "x",
+		"brain": false
+	}
+}
